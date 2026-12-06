@@ -28,8 +28,8 @@ cargo +1.95.0 build --release --locked --target x86_64-pc-windows-msvc --package
 
 - [x] 实现 core/CLI/Wintun 复制到独立 `local/network-core`，写出不含配置的 `build.json`，记录上游、补丁、protoc 和实际 PE 摘要。
 - [x] workflow 固定官方源码 SHA，安装明确 Rust 版本，执行两个脚本；仅在相关 paths 或手工触发，不上传网络 PE/DLL。设置总时限；CI 默认 token 只读。
-- [x] 根据实际 PE/启动失败证据，移除 Windows 接口枚举与 fake TCP 的 Npcap 备用路径；补丁仅增加 `common/network.rs`、`tunnel/fake_tcp/netfilter/mod.rs` 两个已审查路径，保留默认 features。接口枚举失败返回空列表、WinDivert 失败直接报错，具体限制写入设计；补丁已正反应用验证，实际构建待 Task 3。
-- [x] 实现对实际 core/CLI 的 `dumpbin /IMPORTS` 门槛，拒绝普通及延迟导入中的 Packet/wpcap DLL；保留 `/DEPENDENTS` 诊断和真实 TUN 检查，不复制 Npcap DLL。门槛合成输入通过，实际产物待 Task 3。
+- [x] 根据实际 PE/启动失败证据，移除 Windows 接口枚举与 fake TCP 的 Npcap 备用路径；补丁仅增加 `common/network.rs`、`tunnel/fake_tcp/netfilter/mod.rs` 两个已审查路径，保留默认 features。接口枚举失败返回空列表、WinDivert 失败直接报错，具体限制写入设计；补丁已正反应用验证，实际构建见 Task 3 的 P8。
+- [x] 实现对实际 core/CLI 的 `dumpbin /IMPORTS` 门槛，拒绝普通及延迟导入中的 Packet/wpcap DLL；保留 `/DEPENDENTS` 诊断和真实 TUN 检查，不复制 Npcap DLL。合成输入和 P8 两份实际产物均通过。
 
 ### Task 2: 实际 TUN 与隔离检查
 
@@ -61,6 +61,6 @@ pwsh -NoProfile -File scripts/smoke-network-core.ps1
 
 - [x] 在本机只做脚本 parser、补丁应用/逆向检查与脚本环境拒绝检查；不得启动核心或改变本机网络。
 - [x] 独立规格审查后做质量审查，修复具体问题。另以 AST 只抽取纯函数验证空/多行排序、IPv4 范围、既有记录删除/变更检测和参数数组，不读取本机网络。新增路径与 PE 导入门槛另以 7 组路径、5 组导入输入验证；独立复核覆盖 19 组路径及 8 组导入输入。
-- [ ] 提交推送现有分支，观察新 network-core workflow 的真实构建及 TUN 结果；故障按日志定位，不跳过失败检查或放宽测试冒充成功。
-- [ ] 按实际 CI 证据更新文档；保留应用入网、UAC、驱动共存及双端媒体缺项，明确 forced termination 和干净 runner 的范围。
+- [x] 提交推送现有分支，观察新 network-core workflow 的真实构建及 TUN 结果；P6/P7 保留实际启动失败，P8 提交 `d9817c5` 已通过两个实际 PE 导入门槛及 8 项 TUN 检查，同提交普通 CI 全部成功。未跳过失败检查或放宽测试。
+- [x] 按 P8 实际 CI 证据更新文档；保留应用入网、UAC、驱动共存及双端媒体缺项，明确 forced termination 和干净 runner 的范围。
 - [ ] 确认最终提交 CI 并更新现有草稿 PR #1；不创建重复 PR、不合并或发布。最终运行记录写到 PR，避免为回填提交号循环提交。

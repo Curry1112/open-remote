@@ -29,6 +29,8 @@ core 的文件日志关闭，console 仅留 error 并在内存排空；CLI `node
 
 ## 实际验收
 
+提交 `d9817c5f6692dfe68d7595ff080f5b176a05b534` 的[一次性 Windows 运行](https://github.com/Curry1112/open-remote/actions/runs/47695716428)已通过实际 core/CLI 导入门槛及 8 项系统检查。先前两次启动失败、修复依据与本次构建摘要均保留在[验证记录](../../validation.md)，以下说明验收流程与边界。
+
 1. 在 runner 建立带 `et_` 名称的无关 Profile 和 Unmanaged signature 哨兵；快照既有含隐藏适配器、IP、路由、DNS、持久防火墙规则及既有 NetworkList 的稳定配置字段，排序后比较。先做两次未启动基线一致性检查，排除 lifetime 倒计时和系统 DateLastConnected；哨兵所有值严格保留。哨兵只属于本次测试，finally 只删除其精确键。
 2. 启动补丁 core，轮询真实 `node info`、网卡、预期 IPv4 地址和自有接口路由。核对 RPC 只监听指定 loopback 端口。
 3. 比较无关配置：既有适配器/路由/DNS、防火墙规则及预先存在的 NetworkList 值保持一致，哨兵未被删除或改变。不通过过滤掉无关 EasyTier 记录来掩盖修改。

@@ -16,6 +16,7 @@
 | P5 | [GitHub CI 实际安装器验收](https://github.com/Curry1112/open-remote/actions/runs/47684784468)及 [Windows 日志](https://github.com/Curry1112/open-remote/actions/runs/47684784468/job/146194462835) | 验收代码提交 `5ec88d283572a5adac5d2b0f0e34f993dad1cbcb` 的三个任务全部通过（检出合并引用 `967f924`）：Linux 108/108、Go/类型/构建/生产审计、relay 容器 5 组文件检查、服务镜像健康；Windows 开发态 15 项、文件 5 组、NSIS 构建、**安装态完整 16 项及安装生命周期 8 项**均通过，之后才上传产物。新增脚本和 CI 不改生产代码或依赖。 |
 | P6 | [独立 Windows 网络核心首次运行](https://github.com/Curry1112/open-remote/actions/runs/47690197806) | 提交 `92c711082edbbd2c6eeb940075765d88602bd28b` 的固定源码 release 构建通过，Wintun 字节与 WireGuard LLC 有效签名门槛通过。核心在启动阶段退出，准确失败项为 `owned core stays running during startup`；没有完成 TUN、配置保护或两轮终止清理。该失败保留，后续诊断不能据此记为网络已通过。 |
 | P7 | [网络核心依赖与退出码诊断](https://github.com/Curry1112/open-remote/actions/runs/47692956649)；同提交的[普通 CI](https://github.com/Curry1112/open-remote/actions/runs/47692956671) | 提交 `6172e1b415811a0ad641d6e065527a4cae9d6628` 的 core/CLI release 编译通过（Cargo 15 分 48 秒），实际 core `/DEPENDENTS` 列出 `packet.dll`，core 以 `-1073741515 / 0xC0000135` 缺少运行依赖退出；TUN 检查仍失败。该轮未执行 `/IMPORTS`，不能据 CLI 的简短依赖列表判断延迟导入。普通 CI 全通过：Linux 108/108、Go/类型/构建/生产审计、relay 5 组、服务镜像，以及 Windows 桌面 15 项、文件 5 组、安装态 16 项和生命周期 8 项。 |
+| P8 | [无 Npcap 核心与实际 TUN 验收](https://github.com/Curry1112/open-remote/actions/runs/47695716428)；同提交的[普通 CI](https://github.com/Curry1112/open-remote/actions/runs/47695716746) | 提交 `d9817c5f6692dfe68d7595ff080f5b176a05b534` 的固定源码 release 编译通过，Cargo 24 分 07 秒。实际 core/CLI 的 `/IMPORTS` 均无 Packet/wpcap 普通或延迟导入；**network-core 8 项全通过**：真实 TUN、IPv4、子网路由、指定 PID/端口 loopback RPC，两轮强制终止后自有资源消失，既有适配器、IP、路由、DNS、防火墙、NetworkList 和两种 `et_` 哨兵保留，最后精确删除自建哨兵。普通 CI 三个任务全通过，重复 Linux 108/108、Go/类型/构建/生产审计、relay 5 组、服务镜像及 Windows 桌面 15 项、文件 5 组、安装态 16 项、生命周期 8 项。 |
 
 H1–H3 是本机私有证据，不随仓库分发。本页仅保存匿名汇总，不收入原始日志、账户身份、凭据、配对证书、分享码或实际网络端点。设备统一称为“被控主机”“笔记本控制端”“平板控制端”；对应设备由本机证据持有者另行识别。
 
@@ -67,7 +68,7 @@ H2/H3 比较了同一被控主机在“UU 前台及视频进程退出”和“UU
 | npm 依赖审计 | **生产依赖 0 项已知漏洞** | `npm audit --omit=dev` 通过；完整安装审计仍有 8 项 moderate，位于打包工具的开发依赖链。审计只覆盖数据库中已知的 npm 通告，不代表全部运行时或上游组件安全验证。 |
 | Windows x64 NSIS 构建与安装资源 | **P5 Windows CI 通过，0.1.0 开发版** | 实际安装当次构建的 NSIS，核对 EXE、卸载器、ASAR、Electron/Chromium 声明非空；项目许可、第三方声明、React/React DOM/Scheduler 许可、helper 及其声明共 7 组安装文件与当次源码/构建资源逐字一致，两个快捷方式目标及精确当前用户注册项符合预期，未创建对应全局注册项。安装态实际运行 UI 和随包 helper 后才上传。产物未签名，本机旧安装包未重建或运行；这不是完整依赖/驱动发行审计。 |
 | Linux 服务容器 | **通过，GitHub CI 实际构建与启动** | 固定 Node 镜像、多阶段构建及生产依赖裁剪后，以 `node` 用户运行；宿主 loopback 映射的 `/health` 返回成功，清理前记录容器状态和启动日志。检查为启动设置重试与时间上限；没有因此验收 Caddy/TLS、持久卷恢复、公网部署或媒体中继。 |
-| 受控 EasyTier 核心构建与真实 TUN | **构建通过；启动失败已定位，修复待验收** | P6/P7 从固定 `v2.6.4` 源码构建 core/CLI；实际 Packet 导入与 `0xC0000135` 确定缺少运行依赖，修复移除两处 Npcap 备用路径并增加普通及延迟导入门槛。目前尚不能证明实际 TUN、IP、路由、RPC 或强制终止清理。脚本只允许一次性 GitHub 托管 Windows VM，不改变本机网络；核心、CLI 和驱动未进入安装包或上传为网络 artifact。应用入网/UAC、本机用户管理口鉴权、真实 peer 与目标驱动共存均不在本片实现范围。 |
+| 受控 EasyTier 核心构建与真实 TUN | **P8 托管 Windows VM 实际通过，8 项** | 从固定 `v2.6.4` 源码构建，修复 P6/P7 的 Packet 依赖后，实际 core/CLI 的普通及延迟导入均无 Packet/wpcap。两轮真实 TUN、IPv4、路由、loopback RPC、自有进程强制终止清理和无关配置/哨兵保护均通过。脚本只允许一次性 GitHub 托管 Windows VM，不改变本机网络；核心、CLI 和驱动未进入安装包或上传为网络 artifact。本片只证明干净 VM 生命周期；应用入网/UAC、本机用户管理口鉴权、优雅关闭、真实 peer 与目标驱动共存均未实现或验收。 |
 | 新产品真实双端媒体链路 | **尚未验收** | 需在两台设备经新 UI 完成授权、PIN 配对、应用查询、真实 Moonlight 启停、画面、音频、键鼠，以及拒绝、撤销、掉线和退出后的行为。 |
 | 现有虚拟显示应用、隐私与恢复 | **应用入口通过受控检查；实机尚未验收** | 复用最近列表中的精确 `Virtual Display`，不安装驱动或写 Apollo 管理配置。须现场确认实际采集目标，以及正常结束、撤销、断网、进程异常后的显示恢复；虚拟显示不等于物理屏隐私。详见[双端串流与虚拟显示验收](streaming-acceptance.md)。 |
 | 新产品跨省/跨运营商链路 | **尚未验收** | 需记录真实 direct/relay、两端上下行、RTT、抖动、丢包及客户端统计，按目标画质连续运行；历史近距离直连不提供此结论。 |
@@ -81,6 +82,16 @@ H2/H3 比较了同一被控主机在“UU 前台及视频进程退出”和“UU
 上一轮本机安装包 `release/Open Remote Setup 0.1.0.exe` 为 **128,776,529 字节**，SHA256 为 `e589f7bacc3b41054354aad13d86422dabd5562bc7065965b1c76342c29e8ac2`。该指纹仅对应本机产物；CI 安装包独立构建，不以此指纹代替其校验。本机辅助程序 SHA256 为 `79d887edbefcde1f779b82163ce286dd267e55c4edbf04ff44b71725e9ed1a4e`；核对清单在忽略的 `local/release-verification.json`。
 
 验收代码提交 `5ec88d2` 的 [Windows artifact](https://github.com/Curry1112/open-remote/actions/runs/47684784468/artifacts/16002522558) 已上传，ZIP 为 **127,826,813 字节**，SHA256 为 `d8d4d7ec72b785243430a687de5dc571151f3878caa4a732eadc9c1e474a3b4b`；保留 7 天，至北京时间 **2026-12-14 02:29:58**。摘要来自上传日志并与 GitHub API 核对，未在本机下载重算；它对应 artifact ZIP，不是安装包 EXE。该轮实际安装验收范围见 P5，后续文档提交的最新检查与产物以 [PR 检查](https://github.com/Curry1112/open-remote/pull/1/checks)为准。
+
+P8 网络核心 manifest 如下，仅对应该次实际构建，不宣称跨 runner 构建字节相同。上游 commit 为 `8428a89d2dabc94c97d370ec607c6ca142473626`；Wintun 字节与有效 WireGuard LLC 签名门槛已通过。完整编译步骤 24 分 14 秒，真实 TUN 检查 11 秒，job 共 25 分钟；网络载荷未上传。
+
+| 对象 | 当次 SHA256 |
+| --- | --- |
+| Windows 补丁 | `e0330f59b349c83721c5201fd5ddd4ba4acee386a8e8c08e803c12da841733f1` |
+| protoc v33.1 win64 ZIP | `d7a207fb6eec0e4b1b6613be3b7d11905375b6fd1147a071116eb8e9f24ac53b` |
+| `easytier-core.exe` | `e70c0ab535443f88183be5a2a98aa336802fccfcbba8aa73aa3a76abaf94f70a` |
+| `easytier-cli.exe` | `f11dc82afbba512058a0906099cfcb20103770e48d79e101628b330bbc789bd0` |
+| `wintun.dll` | `e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce` |
 
 ## 后续真实双端记录要求
 

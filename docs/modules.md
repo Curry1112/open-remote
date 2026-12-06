@@ -45,7 +45,7 @@ EasyTier 公网节点默认允许其他虚拟网络借用转发；因此候选�
 
 Wintun Rust wrapper 的 MIT 许可不适用于预编译 `wintun.dll`。DLL 使用独立的 [Wintun Prebuilt Binaries License](https://git.zx2c4.com/wintun/plain/prebuilt-binaries-license.txt?h=0.14.1)，后续随软件分发须保留相应声明并按其条件使用；本轮未把 EasyTier vendored DLL 与官方 0.14.1 ZIP 内字节作对应核验，不能仅凭 wrapper 版本确认 DLL 版本。Wintun 内部还会处理 orphan 设备，干净 runner 的生命周期检查不等于已验收目标机器上所有既有驱动的共存。
 
-固定源码中另附的 x64 `Packet.dll` 版本资源为 Npcap 1.79，签名者为 Nmap Software LLC；其 [1.79 对应许可](https://github.com/nmap/npcap/blob/a3d510b8f18c465ce6719df2546c71c083cd7149/LICENSE) 明确非开源并限制使用和再分发，不能套用 EasyTier 或原 WinPcap 的宽松许可。[实际诊断运行](https://github.com/Curry1112/open-remote/actions/runs/47692956649) 的 core 仍导入 `packet.dll`，且以 `0xC0000135` 缺少依赖退出；本项目据此移除上述备用路径，不把该 DLL 复制进网络测试目录或安装包。修复仍须以当次导入门槛与真实启动结果验收，不能凭源码改动认定通过。
+固定源码中另附的 x64 `Packet.dll` 版本资源为 Npcap 1.79，签名者为 Nmap Software LLC；其 [1.79 对应许可](https://github.com/nmap/npcap/blob/a3d510b8f18c465ce6719df2546c71c083cd7149/LICENSE) 明确非开源并限制使用和再分发，不能套用 EasyTier 或原 WinPcap 的宽松许可。[实际诊断运行](https://github.com/Curry1112/open-remote/actions/runs/47692956649) 的 core 仍导入 `packet.dll`，且以 `0xC0000135` 缺少依赖退出；本项目据此移除上述备用路径，不把该 DLL 复制进网络测试目录或安装包。[修复运行](https://github.com/Curry1112/open-remote/actions/runs/47695716428) 已验证两份实际 PE 的普通/延迟导入均无 Packet/wpcap，并通过真实 TUN 生命周期 8 项检查；跨省互通和媒体仍须另测。
 
 ## 调研过但不混入默认链路的引擎
 
