@@ -11,6 +11,7 @@
 | H3 | 同次测试的 `stream_fps_comparison.json` | 有效轮次、样本数、编码统计、会话稳定性核验及排除的无效尝试；与 H2 相互核对。 |
 | P1 | 本仓库 2026-12-07 的测试、类型检查、真实 helper/relay 和 Electron 结果 | 仅支持下方相应代码与构建项目的结论。文件基线结果在本机忽略目录 `local/files-smoke-raTQhU/result.json`，13 项完整 Electron 基线在 `local/smoke-1796573061614/result.json`；本轮不含系统剪贴板的 12 项定向检查在 `local/smoke-1796575998034/result.json`。 |
 | P2 | [GitHub CI 文件轮次运行记录](https://github.com/Curry1112/open-remote/actions/runs/47672174525) | 提交 `51be8e9` 已通过 Linux 86 项测试、Go 测试、类型/构建/审计、服务镜像健康检查、relay 容器实际文件传输，以及 Windows 13 项 Electron 检查、5 组文件烟测与 NSIS 构建。此历史结果不覆盖本轮应用名称及提示变更；最新提交检查见 [PR 检查](https://github.com/Curry1112/open-remote/pull/1/checks)。 |
+| P3 | [GitHub CI 应用与虚拟显示轮次](https://github.com/Curry1112/open-remote/actions/runs/47676620839) | 产品代码提交 `6f1bce5` 全部通过：Linux 87/87 测试、Go 测试、类型/构建/生产审计、relay 容器 5 组文件检查、管理服务镜像健康，以及 Windows 15 项完整 Electron 检查、5 组文件检查、NSIS 构建和安装包上传。包含系统剪贴板与新增受控应用选择检查，不等于真实媒体或物理显示验收。 |
 
 H1–H3 是本机私有证据，不随仓库分发。本页仅保存匿名汇总，不收入原始日志、账户身份、凭据、配对证书、分享码或实际网络端点。设备统一称为“被控主机”“笔记本控制端”“平板控制端”；对应设备由本机证据持有者另行识别。
 
@@ -48,13 +49,13 @@ H2/H3 比较了同一被控主机在“UU 前台及视频进程退出”和“UU
 
 | 验收项 | 当前结果 | 已覆盖与后续边界 |
 | --- | --- | --- |
-| 管理服务、核心、控制器与文件适配器自动测试 | **87 项：86 通过、1 跳过、0 失败** | 保留账户/设备权限、分享、审批、剪贴板、文件、持久化和进程检查；新增真实隔离服务下的应用名称回归，覆盖批准前拒绝、CRLF 与空白行、`Virtual Display` 和带首尾空格/中文/引号的名称，经保存、启动、停止及重新批准后仍作为单个参数原样传递。该回归先失败后通过。Windows 本机因权限跳过源文件符号链接创建，接收 junction 拒绝检查已通过；Linux CI 不受该权限限制。受控进程接口不等于视频传输。 |
+| 管理服务、核心、控制器与文件适配器自动测试 | **本机 86 通过、1 跳过；Linux CI 87/87 通过** | 保留账户/设备权限、分享、审批、剪贴板、文件、持久化和进程检查；新增真实隔离服务下的应用名称回归，覆盖批准前拒绝、CRLF 与空白行、`Virtual Display` 和带首尾空格/中文/引号的名称，经保存、启动、停止及重新批准后仍作为单个参数原样传递。该回归先失败后通过。Windows 本机因权限跳过源文件符号链接创建，接收 junction 拒绝检查已通过；Linux CI 无跳过或失败。受控进程接口不等于视频传输。 |
 | Go 辅助程序与许可生成 | **通过** | `npm run test:engine` 与 `go vet`，涵盖输入/文件系统/实际清单、固定 relay、禁用 Tailcat、阻塞 stdin 与取消、relay 监听器及挂起连接清理；构建枚举实际编译的 28 个外部模块和 Go 标准库，并保留包内声明及 EFF 嵌入词表的 CC BY 4.0/署名。上游解析清单时的内存分配仍有限制，见文件传输说明。 |
 | 真实文件辅助程序、私有 IPv4 relay 与管理会话 | **通过，5 组检查** | `npm run smoke:files` 实际运行固定 croc 辅助程序、私有本机 relay、真实管理服务与两端 Controller，双向传输 2 MiB 中文文件名二进制和空文件；验证 SHA-256、同名保护/暂存清理、等待中取消、撤权停止和敏感内容不进入界面状态。只覆盖本机回环，不代表异地吞吐。 |
 | TypeScript 类型检查 | **通过** | `npm run typecheck`；不替代运行和设备验证。 |
 | 服务与桌面生产构建 | **通过** | `npm run build` 生成管理服务、Electron 主进程/preload 和 renderer；构建成功不证明上游组件可用。 |
 | Renderer 交互回归 | **通过，桥接 mock** | 覆盖批准前禁止配对/串流、显式配对/开始/停止、临时 PIN 展示、应用列表、20 Mbps 默认设置保存、草稿保留、远程 HTTPS 校验、未知路径/离线状态，以及自有设备移除的取消与确认。生产界面没有用这些 fixture 冒充在线设备。 |
-| 真实 Electron UI、系统剪贴板、文件与本地凭据保护 | **13 项基线通过；本轮完整 15 项本机未通过** | P1/P2 的完整基线覆盖注册/审批、真实系统剪贴板与文件收发、20 Mbps、Windows `safeStorage`、重启/删除/排队退出。当前脚本加入 2 项应用选择检查；本机多次出现 `clipboard.writeText` 完成后立即 `readText` 得到空串，在新 UI 检查之前失败，不能报告完整 15 项通过。一次运行通过剪贴板及新 UI 后在清理等待超时，现已按既有轮询周期调整该等待；未用重试或修改生产剪贴板逻辑掩盖失败，完整独立 Windows 结果以当前提交 CI 为准。原生弹窗仍使用受控返回值，内容实际读写；测试恢复 Electron 可枚举的原剪贴板格式，系统未暴露的专有格式无法保证恢复。 |
+| 真实 Electron UI、系统剪贴板、文件与本地凭据保护 | **Windows CI 完整 15 项通过；本机完整轮次未通过** | P3 覆盖注册/审批、真实系统剪贴板与文件收发、20 Mbps、Windows `safeStorage`、重启/删除/排队退出及 2 项新应用选择检查。本机多次出现 `clipboard.writeText` 完成后立即 `readText` 得到空串，在新 UI 检查之前失败；一次通过剪贴板及新 UI 后在清理等待超时，现已按既有轮询周期调整该等待。本机失败仍保留，未用重试或修改生产剪贴板逻辑掩盖；独立 Windows CI 完整通过不等于已查明本机偶发现象的原因。原生弹窗仍使用受控返回值，内容实际读写；测试恢复 Electron 可枚举的原剪贴板格式，系统未暴露的专有格式无法保证恢复。 |
 | 本轮 Electron 应用选择与文件定向检查 | **通过，12 项，不含系统剪贴板** | 从当前完整脚本机械派生忽略目录下的 `local/smoke-apps-isolated.ts`，仅移除系统剪贴板段并调整 relay 导入路径；保留生产界面、真实管理服务/IPC、文件收发、Windows `safeStorage`、重启/删除/排队退出。新检查用不执行的空 `.exe` 与受控 `listApps`，覆盖精确 `Virtual Display`、带空格名称的真实设置保存、相似名称、不含、空列表及失败后清除旧结果；截图已核对。没有启动真实 Moonlight，不证明主机虚拟屏或物理屏隐私已可用。 |
 | 剪贴板授权竞态独立复核 | **通过，8 项定向检查** | 使用内存 SQLite/Fastify inject：正文解析前拒绝不相关身份，异步解析期间用户令牌到期/设备删除/撤权后不可继续发送或领取，并发领取恰好一次成功，元数据/审计不含正文。属于代码安全检查，不是双端/公网验收。 |
 | npm 依赖审计 | **生产依赖 0 项已知漏洞** | `npm audit --omit=dev` 通过；完整安装审计仍有 8 项 moderate，位于打包工具的开发依赖链。审计只覆盖数据库中已知的 npm 通告，不代表全部运行时或上游组件安全验证。 |
@@ -69,6 +70,8 @@ H2/H3 比较了同一被控主机在“UU 前台及视频进程退出”和“UU
 可重复的本地代码检查入口为 `npm test`、`npm run test:engine`、`npm run typecheck`、`npm run build`、`npm run smoke:files`；Windows 另运行 `npm run smoke:desktop` 和 `npm run package:win`。GitHub CI 在 Linux 重复代码检查、构建、生产依赖审计，并将真实文件烟测指向新构建的 relay 容器；Windows 重复 Electron/文件烟测及 NSIS 构建，artifact 保留 7 天。测试总数和发行物应随最终提交重新核对，不以历史通过状态覆盖后续变更。
 
 本轮本机安装包 `release/Open Remote Setup 0.1.0.exe` 为 **128,776,529 字节**，SHA256 为 `e589f7bacc3b41054354aad13d86422dabd5562bc7065965b1c76342c29e8ac2`。该指纹仅对应本机产物；CI 安装包独立构建，不以此指纹代替其校验。本机辅助程序 SHA256 为 `79d887edbefcde1f779b82163ce286dd267e55c4edbf04ff44b71725e9ed1a4e`；核对清单在忽略的 `local/release-verification.json`。
+
+产品代码提交 `6f1bce5` 的 [Windows artifact](https://github.com/Curry1112/open-remote/actions/runs/47676620839/artifacts/15998099752) 已上传，保留 7 天。其 ZIP SHA256 为 `341a90a1e13edd38b32d304863f26ae61dddd3237efd41689473b991a0763046`；这不是安装包 EXE 的指纹，也不代替安装验收。
 
 ## 后续真实双端记录要求
 
