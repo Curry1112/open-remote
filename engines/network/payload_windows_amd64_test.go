@@ -2,6 +2,7 @@ package network
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"io"
@@ -141,7 +142,7 @@ func (f *nativeFixture) descriptor(path, sddl string) {
 	if control&windows.SE_DACL_PROTECTED != 0 {
 		flags = windows.OWNER_SECURITY_INFORMATION | windows.DACL_SECURITY_INFORMATION | windows.PROTECTED_DACL_SECURITY_INFORMATION
 	}
-	handle, err := fixtureOpen(path, windows.WRITE_OWNER|windows.WRITE_DAC)
+	handle, err := fixtureOpen(path, windows.READ_CONTROL|windows.WRITE_OWNER|windows.WRITE_DAC)
 	if err != nil {
 		f.t.Fatal("cannot open fixture security descriptor")
 	}
@@ -349,6 +350,47 @@ func TestInstalledFixture(t *testing.T) {
 		f.directory(sibling, fixtureSDDL)
 		replacement := filepath.Join(sibling, "replacement.exe")
 		f.file(replacement, fixtureSDDL, strings.NewReader("replacement fixture\n"))
+		var coreObject, replacementObject *fixtureObject
+		for _, object := range f.objects {
+			switch object.path {
+			case core:
+				coreObject = object
+			case replacement:
+				replacementObject = object
+			}
+		}
+		if coreObject == nil || replacementObject == nil {
+			t.Fatal("replacement fixture identities were not recorded")
+		}
+		snapshot := func(object *fixtureObject) string {
+			t.Helper()
+			handle, err := fixtureOpen(object.path, windows.GENERIC_READ|windows.FILE_READ_ATTRIBUTES)
+			if err != nil {
+				t.Fatalf("cannot read replacement fixture state: %v", err)
+			}
+			file := os.NewFile(uintptr(handle), object.path)
+			var info windows.ByHandleFileInformation
+			infoErr := windows.GetFileInformationByHandle(handle, &info)
+			digest := sha256.New()
+			_, readErr := io.Copy(digest, file)
+			closeErr := file.Close()
+			if err := errors.Join(infoErr, readErr, closeErr); err != nil {
+				t.Fatalf("cannot snapshot replacement fixture: %v", err)
+			}
+			if info.VolumeSerialNumber != object.identity.VolumeSerialNumber || info.FileIndexHigh != object.identity.FileIndexHigh || info.FileIndexLow != object.identity.FileIndexLow {
+				t.Fatalf("replacement fixture identity changed: %s", object.path)
+			}
+			return hex.EncodeToString(digest.Sum(nil))
+		}
+		coreDigest, replacementDigest := snapshot(coreObject), snapshot(replacementObject)
+		replace := func() error {
+			err := windows.MoveFileEx(fixturePointer(t, replacement), fixturePointer(t, core), windows.MOVEFILE_REPLACE_EXISTING)
+			if err == nil {
+				coreObject.active = false
+				replacementObject.path = core
+			}
+			return err
+		}
 		payload, err := OpenInstalled()
 		if err != nil {
 			t.Fatalf("trusted fixture rejected: %v", err)
@@ -361,25 +403,53 @@ func TestInstalledFixture(t *testing.T) {
 		if !strings.EqualFold(payload.CorePath, core) {
 			t.Error("returned core path differs from fixed fixture")
 		}
-		handle, err := fixtureOpen(core, windows.GENERIC_WRITE)
-		if err == nil {
-			windows.CloseHandle(handle)
-		}
-		if !errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
-			t.Errorf("held payload did not block write with a sharing violation: %v", err)
-		}
-		for name, attempt := range map[string]func() error{
-			"replace": func() error {
-				return windows.MoveFileEx(fixturePointer(t, replacement), fixturePointer(t, core), windows.MOVEFILE_REPLACE_EXISTING)
-			},
-			"rename": func() error {
-				return windows.MoveFileEx(fixturePointer(t, core), fixturePointer(t, core+".renamed"), 0)
-			},
-			"delete": func() error { return windows.DeleteFile(fixturePointer(t, core)) },
-		} {
-			if err := attempt(); !errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+		for name, access := range map[string]uint32{"write": windows.GENERIC_WRITE, "delete-access": windows.DELETE} {
+			handle, err := fixtureOpen(core, access)
+			if err == nil {
+				windows.CloseHandle(handle)
+			}
+			if !errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
 				t.Errorf("held payload did not block %s with a sharing violation: %v", name, err)
 			}
+		}
+		for name, attempt := range map[string]func() error{
+			"rename": func() error {
+				err := windows.MoveFileEx(fixturePointer(t, core), fixturePointer(t, core+".renamed"), 0)
+				if err == nil {
+					coreObject.path = core + ".renamed"
+				}
+				return err
+			},
+			"delete": func() error {
+				err := windows.DeleteFile(fixturePointer(t, core))
+				if err == nil {
+					coreObject.active = false
+				}
+				return err
+			},
+		} {
+			if err := attempt(); !errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+				t.Fatalf("held payload did not block %s with a sharing violation: %v", name, err)
+			}
+		}
+		// FileRenameInformation permits ACCESS_DENIED when replacing an open target.
+		if err := replace(); !errors.Is(err, windows.ERROR_ACCESS_DENIED) && !errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+			t.Fatalf("held payload did not block replacement with ACCESS_DENIED or a sharing violation: %v", err)
+		}
+		if snapshot(coreObject) != coreDigest || snapshot(replacementObject) != replacementDigest {
+			t.Fatal("blocked replacement changed target or source bytes")
+		}
+		if err := payload.Close(); err != nil {
+			t.Fatalf("cannot release trusted payload locks: %v", err)
+		}
+		if err := replace(); err != nil {
+			t.Fatalf("replacement still failed after payload close: %v", err)
+		}
+		if snapshot(replacementObject) != replacementDigest {
+			t.Fatal("replacement target does not contain the original source bytes")
+		}
+		if _, err := os.Lstat(replacement); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("successful replacement left its source path: %v", err)
 		}
 	})
 
