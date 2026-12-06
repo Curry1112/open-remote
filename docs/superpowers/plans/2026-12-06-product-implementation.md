@@ -30,7 +30,7 @@
 
 - [x] 固定和核对 GitHub 官方上游模块、许可、命令与镜像版本，记录 `docs/modules.md`。
 - [x] 编写控制服务 Dockerfile/Compose、TLS 反代、持久卷和私有 EasyTier relay；可选 Headscale 明确已有网络迁移影响。
-- [x] 本机构建 Windows NSIS，提供 CI 配置及服务和客户端启动、备份与验收说明；CI 实际运行另行记录。
+- [x] 本机构建 Windows NSIS，提供 CI 配置及服务和客户端启动、备份与验收说明；GitHub CI 实际重复代码检查、Electron 烟测、NSIS 构建及 Linux 服务镜像启动，记录见 `docs/validation.md`。
 
 ## 5. 完整产品核验
 

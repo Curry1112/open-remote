@@ -2,7 +2,7 @@
 
 基于成熟开源组件的 Windows 远程控制与桌面串流整合项目。提供自己的账户、设备、分享授权、连接审批和桌面入口，媒体由已有 Apollo / Sunshine 与 Moonlight 处理，组网复用 EasyTier / Tailscale。
 
-**当前状态（2026-12-06）：管理服务、Electron 界面和 Windows x64 安装包已构建，账户与权限流程已有自动测试。尚未完成真实双端串流、干净环境安装/升级/卸载或 Docker/TLS 部署验收，当前产物是开发测试版。**
+**当前状态（2026-12-06）：管理服务、Electron 界面和 Windows x64 安装包已构建，账户与权限流程已有自动测试，Linux 服务镜像已在 GitHub CI 构建、启动并通过健康检查。尚未完成真实双端串流、干净环境安装/升级/卸载或公网 TLS/中继部署验收，当前产物是开发测试版。**
 
 ## 已实现与边界
 
@@ -12,7 +12,7 @@
 | Windows 桌面 | Electron + React；设备、设置、诊断与审计页面；托盘、入站申请通知、登录系统后启动；系统凭据加密存储。 |
 | 媒体入口 | 调用已安装 Moonlight 的配对、应用列表和串流命令；分辨率、帧率、码率、编码及应用名称可配置，画面显示在 Moonlight 原生窗口。 |
 | 网络诊断 | 检测已有 Apollo / Sunshine、Moonlight、EasyTier、Tailscale，读取所选组网 CLI 实际返回的对端状态；不自动安装、登录、升级或修改网络。 |
-| 部署与打包 | 提供管理服务 + Caddy、可选 EasyTier 中继和 Headscale 配置；已生成 NSIS 安装包，Compose 配置已静态校验，容器镜像和公网部署尚未验收。 |
+| 部署与打包 | 提供管理服务 + Caddy、可选 EasyTier 中继和 Headscale 配置；已生成 NSIS 安装包，Compose 配置已静态校验，服务镜像在 CI 通过启动与健康检查，公网部署尚未验收。 |
 
 未实现文件传输、剪贴板同步、隐私屏、内嵌视频窗口和 Windows 无人值守后台服务。托盘运行及登录自启要求用户会话存在，不能替代系统服务。当前安装包不包含 Apollo / Sunshine、Moonlight、组网核心或虚拟显示/网卡驱动，也不会自动改变已有 Apollo 0.4.6、EasyTier 或 Tailscale 配置。
 
