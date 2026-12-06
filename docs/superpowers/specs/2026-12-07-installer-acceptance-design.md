@@ -26,7 +26,7 @@
 - `scripts/smoke-desktop.ts`：复用既有检查，增加安装态启动/资源/数据路径断言。
 - `scripts/smoke-installer.ts`：仅用于一次性 runner 的安装、重装、卸载与实际重开自检。
 - `package.json`、`.github/workflows/ci.yml`：增加 `smoke:installer`，在打包后调用。
-- 验证、部署和路线图文档：记录真实结果及准确边界。
+- README、验证、部署和路线图文档：记录使用入口、真实结果及准确边界。
 
 仅新增验收代码和 CI 配置，无生产代码变更时不制造实现镜像单测。新脚本本身使用真实进程、文件和系统对象的断言；如发现产品问题，先保留失败验收，再做最小修复。
 

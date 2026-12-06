@@ -57,6 +57,9 @@ jobs:
       - run: npm run package:win -- --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - name: Install, reopen and uninstall the packaged app
+        run: npm run smoke:installer
+        timeout-minutes: 8
       - uses: actions/upload-artifact@v6
         with:
           name: open-remote-windows-x64

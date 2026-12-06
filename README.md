@@ -69,6 +69,8 @@ npm run package:win
 
 `smoke:desktop` 在 Windows 上构建并启动真实 Electron，通过隔离的本机数据目录和临时管理服务检查界面、IPC、账户/设备流程、系统加密、剪贴板和文件收发。原生弹窗使用受控返回值，剪贴板和文件内容仍实际读写。测试保存 Electron 可枚举并读取的原始剪贴板格式，结束后条件恢复，如检测到用户新复制的内容则保留该内容；未暴露的系统专有格式无法保证恢复，烟测应在专用测试用户或 CI 中运行。`smoke:files` 另用真实辅助程序和独立本机 relay 验证双向文件、空文件、重名、取消和撤销，结果写入忽略的 `local/`。两项均不启动 Moonlight 或改变已有网络。`build:server` 不需要 Go；完整构建另生成文件辅助程序、依赖许可、Electron 主进程/preload 和界面。Windows 打包输出 `release/Open Remote Setup 0.1.0.exe` 与 `release/win-unpacked/`。当前配置为按用户安装，可选择目录，卸载默认保留应用数据；未配置发布者代码签名或自动更新发布。生成文件不代表已通过干净安装、升级、卸载、驱动兼容或真实串流验收。
 
+`npm run smoke:installer` 仅供一次性 GitHub 托管 Windows runner 在打包后执行。它实际安装并启动生成的 EXE，复用完整桌面烟测，再核对同版本重装、普通卸载清理和保留凭据后的重新打开；脚本拒绝普通开发机及自托管 runner。真实结果和边界见[验证记录](docs/validation.md)，数据保留方式见[安装说明](docs/deployment.md#windows-安装与数据保留)。
+
 ## 网络与授权限制
 
 应用账户授权、媒体配对和网络 ACL 是独立边界。撤销共享会删除管理服务授权、结束共享会话，桌面同步后会停止本程序启动的 Moonlight 进程；它不能删除外部 Moonlight 已保存的证书，也不能阻止绕过本程序直接访问上游。彻底撤销时仍须在 Apollo / Sunshine 取消配对，并限制组网 ACL 或主机防火墙。

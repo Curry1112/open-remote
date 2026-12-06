@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
 import {randomBytes} from 'node:crypto';
+import {existsSync} from 'node:fs';
 import {mkdir,readFile,writeFile} from 'node:fs/promises';
-import {resolve,join} from 'node:path';
+import {resolve,join,dirname,isAbsolute} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {_electron as electron,expect} from '@playwright/test';
 import electronPath from 'electron';
@@ -10,12 +12,18 @@ import {FileEngine} from '../apps/desktop/src/file-engine.ts';
 import {startFileRelay} from './file-test-relay.ts';
 
 if(process.platform!=='win32')throw new Error('This smoke check requires Windows safeStorage.');
+const cli=process.argv.slice(2);
+assert.ok(cli.length===0||(cli.length===2&&cli[0]==='--installed'&&isAbsolute(cli[1])),'Usage: smoke-desktop.ts [--installed <absolute exe>]');
+const installed=cli[1];
+if(installed&&!(process.env.GITHUB_ACTIONS==='true'&&process.env.RUNNER_ENVIRONMENT==='github-hosted'&&process.env.RUNNER_OS==='Windows'))throw new Error('Installed app checks require a disposable GitHub-hosted Windows runner.');
 const output=resolve('local',`smoke-${Date.now()}`);
-const userData=join(output,'user-data');
+const overrideData=join(output,'user-data');
+let userData=installed?join(execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',"[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); [Environment]::GetFolderPath('ApplicationData')"],{encoding:'utf8',windowsHide:true,timeout:10_000}).trim(),'Open Remote'):overrideData;
+if(installed)assert.equal(existsSync(userData),false,'Installed smoke requires an absent default Open Remote data directory.');
 await mkdir(output,{recursive:true});
 const inviteCode=randomBytes(24).toString('hex');
 const password=randomBytes(24).toString('hex');
-const fileEnginePath=resolve('apps/desktop/engines/open-remote-transfer.exe');
+const fileEnginePath=installed?join(dirname(installed),'resources','engines','open-remote-transfer.exe'):resolve('apps/desktop/engines/open-remote-transfer.exe');
 const fileRelay=await startFileRelay(fileEnginePath);
 let clockOffset=0;
 const server=await createApp({databasePath:':memory:',inviteCode,now:()=>Date.now()+clockOffset,fileRelay:{address:fileRelay.address,password:fileRelay.password}});
@@ -28,9 +36,10 @@ server.addHook('preHandler',async request=>{
   if(holdSave&&request.method==='PATCH'){saveEntered.resolve();await releaseSave.promise;}
 });
 const serverUrl=await server.listen({host:'127.0.0.1',port:0});
-const env:Record<string,string>={...Object.fromEntries(Object.entries(process.env).filter((entry):entry is [string,string]=>entry[1]!==undefined)),OPEN_REMOTE_DATA_DIR:userData};
+const env:Record<string,string>={...Object.fromEntries(Object.entries(process.env).filter((entry):entry is [string,string]=>entry[1]!==undefined)),OPEN_REMOTE_DATA_DIR:overrideData};
 delete env.ELECTRON_RUN_AS_NODE;
 delete env.OPEN_REMOTE_DEV_URL;
+const launchOptions={executablePath:installed??String(electronPath),args:installed?[]:[resolve('apps/desktop')],env,timeout:45_000};
 let application:Awaited<ReturnType<typeof electron.launch>>|undefined;
 const errors:string[]=[];
 const checks:string[]=[];
@@ -49,7 +58,18 @@ async function restoreClipboard() {
   });
 }
 try {
-  application=await electron.launch({executablePath:String(electronPath),args:[resolve('apps/desktop')],env,timeout:45_000});
+  application=await electron.launch(launchOptions);
+  const runtime=await application.evaluate(({app})=>({packaged:app.isPackaged,executable:process.execPath,resources:process.resourcesPath,userData:app.getPath('userData')}));
+  assert.equal(runtime.userData,userData);
+  userData=runtime.userData;
+  if(installed) {
+    assert.equal(runtime.packaged,true);
+    assert.equal(runtime.executable.toLowerCase(),installed.toLowerCase());
+    assert.equal(runtime.resources.toLowerCase(),join(dirname(installed),'resources').toLowerCase());
+    assert.equal(existsSync(join(userData,'state.bin')),false,'Installed smoke must start without saved state.');
+    assert.equal(existsSync(overrideData),false,'Packaged app must ignore the development data-directory override.');
+    checks.push('installed executable uses packaged resources and default clean userData, ignoring the development override');
+  }
   const page=await application.firstWindow();
   page.on('pageerror',error=>errors.push(error.message));
   await page.getByRole('heading',{name:'登录控制服务',exact:true}).waitFor();
@@ -344,7 +364,7 @@ try {
   await page.getByLabel('用户名',{exact:true}).waitFor();
   assert.equal((await page.evaluate(()=>window.openRemote.state())).user,null);
   await application.close();
-  application=await electron.launch({executablePath:String(electronPath),args:[resolve('apps/desktop')],env,timeout:45_000});
+  application=await electron.launch(launchOptions);
   const reopened=await application.firstWindow();
   reopened.on('pageerror',error=>errors.push(error.message));
   await reopened.getByRole('heading',{name:'登录控制服务',exact:true}).waitFor();

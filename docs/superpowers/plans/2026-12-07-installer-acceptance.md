@@ -18,13 +18,13 @@
 - Modify: `package.json`
 - Modify: `.github/workflows/ci.yml`
 
-- [ ] 扩展烟测 CLI：`--installed <绝对 EXE>`，两个 launch 共用选项；仅安装模式要求 GitHub 托管 Windows runner。生产入口不增加环境覆盖或 IPC。
-- [ ] 安装模式通过实际 Electron 查询 `app.isPackaged`、`process.execPath`、`app.getPath('userData')` 与 `process.resourcesPath`，使用安装 helper 执行已有文件检查，保留所有原有断言。
-- [ ] 新建真实生命周期自检：托管 runner 限制、干净基线、临时安装目录、静默安装退出码、资源逐字比较、快捷方式目标和精确当前用户注册项。
-- [ ] 使用 `/S /currentuser /D=<目录>`；复制卸载器到目录外后使用 `/S /currentuser _?=<目录>`，末项原样传递，等待实际退出。
+- [x] 扩展烟测 CLI：`--installed <绝对 EXE>`，两个 launch 共用选项；仅安装模式要求 GitHub 托管 Windows runner。生产入口不增加环境覆盖或 IPC。
+- [x] 安装模式通过实际 Electron 查询 `app.isPackaged`、`process.execPath`、`app.getPath('userData')` 与 `process.resourcesPath`，使用安装 helper 执行已有文件检查，保留所有原有断言。
+- [x] 新建真实生命周期自检：托管 runner 限制、干净基线、临时安装目录、静默安装退出码、资源逐字比较、快捷方式目标和精确当前用户注册项。
+- [x] 使用 `/S /currentuser /D=<目录>`；复制卸载器到目录外后使用 `/S /currentuser _?=<目录>`，末项原样传递，等待实际退出。
 - [ ] 运行完整安装态烟测，关闭后打开安装 EXE 捕获测试身份和加密状态基准；同版本覆盖、卸载后保留、重装后可读均实际比较。服务器已停止时只宣称离线状态可读，不另起空服务。
-- [ ] 报告检查名称而不输出令牌或解密状态，使用受控进程退出和超时；不新增依赖、生产接口或递归删除。
-- [ ] 加入命令与 CI 打包后的步骤：
+- [x] 报告检查名称而不输出令牌或解密状态，使用受控进程退出和超时；不新增依赖、生产接口或递归删除。
+- [x] 加入命令与 CI 打包后的步骤：
 
 ```json
 "smoke:installer": "tsx scripts/smoke-installer.ts"
@@ -36,19 +36,20 @@
   timeout-minutes: 8
 ```
 
-- [ ] 本机运行安全前置检查，预期在启动安装器之前因非托管 runner 被拒绝：
+- [x] 本机运行安全前置检查，预期在启动安装器之前因非托管 runner 被拒绝：
 
 ```powershell
 npx tsx scripts/smoke-installer.ts
 ```
 
-- [ ] 运行 `npm run typecheck`、`npm test` 和 `npm run build`；本机不安装产物。
+- [x] 运行 `npm run typecheck`、`npm test` 和 `npm run build`；本机不安装产物。
 - [ ] 独立规格审查通过后再做质量审查，处理具体问题。
 - [ ] 提交并推送现有分支；检查当次 GitHub CI 的真实安装/卸载结果。若失败，依据日志复现最小原因并修复，禁止把未执行记作通过。
 
 ### Task 2: 证据与交付边界
 
 **Files:**
+- Modify: `README.md`
 - Modify: `docs/validation.md`
 - Modify: `docs/deployment.md`
 - Modify: `docs/roadmap.md`

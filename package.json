@@ -26,6 +26,7 @@
     "build:server": "node scripts/build.mjs --server",
     "smoke:desktop": "npm run build && tsx scripts/smoke-desktop.ts",
     "smoke:files": "npm run build && tsx scripts/smoke-files.ts",
+    "smoke:installer": "tsx scripts/smoke-installer.ts",
     "package:win": "npm run build && electron-builder --win nsis --config apps/desktop/electron-builder.json"
   },
   "devDependencies": {
