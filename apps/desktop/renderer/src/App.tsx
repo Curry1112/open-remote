@@ -63,7 +63,7 @@ export default function App() {
   const [clipboardTarget, setClipboardTarget] = useState('');
   const [fileTarget, setFileTarget] = useState('');
   const [share, setShare] = useState<{ deviceId: string; code: string; expiresAt: string } | null>(null);
-  const [appLists, setAppLists] = useState<Record<string, string[]>>({});
+  const [appLists, setAppLists] = useState<Record<string, string[] | undefined>>({});
   const [events, setEvents] = useState<AuditEvent[]>([]);
   const [auditLoaded, setAuditLoaded] = useState(false);
   const refreshing = useRef(false);
@@ -193,6 +193,7 @@ export default function App() {
     const waiting = session?.status === 'pending';
     const streaming = state.operation?.deviceId === device.id && state.operation.kind === 'stream';
     const pairing = state.operation?.deviceId === device.id && state.operation.kind === 'pair';
+    const apps = appLists[device.id];
     return <article className="device-card" key={device.id}>
       <div className="device-top"><span className="device-symbol"><Icon path="M3 4h18v12H3zM8 21h8M12 16v5" size={25} /></span><span className={`badge ${device.online ? 'good' : 'muted'}`}><i />{device.online ? '在线' : '离线'}</span></div>
       <div className="eyebrow">{here ? '当前设备' : mine ? '我的设备' : '已共享给我'} · {device.platform}</div>
@@ -205,7 +206,19 @@ export default function App() {
           : approved && !here ? <><button className="button" disabled={blocked || !serverReady || !device.online || missingMoonlight || Boolean(state.operation)} onClick={() => void mutate('配对主机', () => api.pair(device.id))}>配对主机</button><button className="button primary" disabled={blocked || !serverReady || !device.online || missingMoonlight || Boolean(state.operation) || configChanged} onClick={() => void mutate('开始串流', () => api.stream(device.id))}>开始串流</button></>
             : !here ? <button className="button primary" disabled={blocked || !serverReady || !device.online || waiting} onClick={() => void mutate('申请连接', () => api.request(device.id))}>{waiting ? '等待主机批准' : '申请连接'}</button> : <span className="local-device-note">本机提供远程访问</span>}
       </div>
-      {approved && !here && <div className="app-picker"><button className="text-button" disabled={blocked || missingMoonlight} onClick={() => void execute('读取应用列表', async () => { const apps = await api.listApps(device.id); setAppLists(previous => ({ ...previous, [device.id]: apps })); })}>读取主机应用列表</button>{appLists[device.id] && <><label htmlFor={`app-${device.id}`}>主机应用</label><select id={`app-${device.id}`} value={draft?.profile.app ?? ''} disabled={blocked} onChange={event => changeProfile('app', event.target.value)}><option value="">选择应用</option>{appLists[device.id].map(app => <option key={app} value={app}>{app}</option>)}</select><button className="text-button" disabled={blocked || !configChanged} onClick={() => draft && void execute('保存应用', async () => { const validation = validateConfig(draft); if (validation) { setError(validation); return; } const next = await api.saveConfig(draft); receive(next); setDraft(next.config); setNotice('应用选择已保存。'); })}>保存应用选择</button></>}</div>}
+      {approved && !here && <div className="app-picker">
+        <button className="text-button" disabled={blocked || missingMoonlight} onClick={() => void execute('读取应用列表', async () => {
+          setAppLists(previous => ({ ...previous, [device.id]: undefined }));
+          const result = await api.listApps(device.id);
+          setAppLists(previous => ({ ...previous, [device.id]: result }));
+        })}>读取主机应用列表</button>
+        {apps && <>
+          {apps.length > 0 && <><label htmlFor={`app-${device.id}`}>主机应用</label><select id={`app-${device.id}`} value={draft?.profile.app ?? ''} disabled={blocked} onChange={event => changeProfile('app', event.target.value)}><option value="">选择应用</option>{apps.map(app => <option key={app} value={app}>{app}</option>)}</select><button className="text-button" disabled={blocked || !configChanged} onClick={() => draft && void execute('保存应用', async () => { const validation = validateConfig(draft); if (validation) { setError(validation); return; } const next = await api.saveConfig(draft); receive(next); setDraft(next.config); setNotice('应用选择已保存。'); })}>保存应用选择</button></>}
+          <p className="section-copy" role="status">{apps.length === 0 ? '主机未返回应用。请确认已完成 Moonlight 配对，并在主机上检查应用配置。'
+            : apps.includes('Virtual Display') ? '本次列表包含 Virtual Display。选择该应用、保存后可开始虚拟显示串流；虚拟显示不保证物理屏熄灭。'
+              : '本次列表未包含 Virtual Display。需要虚拟显示时，请在被控端检查 Apollo 与现有驱动后重新读取。'}</p>
+        </>}
+      </div>}
       <div className="card-footer">{mine ? <><button className="text-button" disabled={blocked || !serverReady} onClick={() => void execute('生成分享码', async () => { setShare({ deviceId: device.id, ...await api.share(device.id) }); })}>分享设备</button><button className="text-button danger" disabled={blocked || !serverReady} onClick={() => void mutate('撤销共享', () => api.revoke(device.id), '该设备的共享授权已撤销。')}>撤销共享</button><button className="text-button danger" disabled={blocked || !serverReady} onClick={() => removeOwnedDevice(device)}>移除设备</button></> : <button className="text-button danger" disabled={blocked || !serverReady} onClick={() => void mutate('移除设备', () => api.remove(device.id))}>移除设备</button>}</div>
     </article>;
   }

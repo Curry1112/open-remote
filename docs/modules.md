@@ -13,6 +13,10 @@
 
 Apollo v0.4.6 的兼容性不能仅由 Sunshine 当前文档推定。已保存的 Moonlight 配对证书、应用列表和虚拟显示配置都属于现有状态；升级或替换前要备份并在副本/测试设备验证。本项目不自动调用驱动安装器，也不将下载最新 Sunshine 作为修复旧 Apollo 的默认步骤。
 
+Apollo v0.4.6 在现有虚拟显示驱动状态为 `OK` 时自动广播 `Virtual Display` 应用，标准 Moonlight 应用启动接口即可复用。Open Remote 沿用已有选择器，精确识别该名称并提示选择/保存；它只表明最近一次列表中包含此应用，不证明物理屏已隐藏或显示已恢复。[Apollo 固定源码](https://github.com/ClassicOldSong/Apollo/blob/0cd32abaaa141d262477d039ac447b38fe99c394/src/process.cpp#L1450-L1458)、[双端验收步骤](streaming-acceptance.md)
+
+Moonlight v6.2.0 普通 `list` 逐行输出原名，启动仅忽略名称大小写；本项目保留名称首尾空格，只过滤空白行。CSV 会额外读取封面，且该版本没有转义名称里的双引号，现有字符串列表使用普通输出即可。`--display-mode` 是客户端窗口模式，没有主机隐私/显示器/无人值守 CLI；本轮不接入 Apollo 管理认证或显示配置写入。[列表输出](https://github.com/moonlight-stream/moonlight-qt/blob/de2467e433821664cdd2224aad8c89a625be1ad9/app/cli/listapps.cpp#L116-L151)、[名称匹配](https://github.com/moonlight-stream/moonlight-qt/blob/de2467e433821664cdd2224aad8c89a625be1ad9/app/cli/startstream.cpp#L143-L150)
+
 ## 剪贴板与文件能力核查
 
 Moonlight Qt v6.2.0 没有独立的剪贴板/文件传输 CLI；本地文本粘贴快捷键通过输入事件发送，不能作为双向剪贴板接口。[CLI 源码](https://github.com/moonlight-stream/moonlight-qt/blob/v6.2.0/app/cli/commandlineparser.cpp)

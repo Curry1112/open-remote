@@ -208,7 +208,7 @@ export class Controller {
   async listApps(id:string):Promise<string[]> {
     const {device}=await this.approved(id);
     const output=await this.options.execute(this.moonlight(),moonlightArgs('list',device.address),20_000);
-    return output.split(/\r?\n/).map(line=>line.trim()).filter(Boolean);
+    return output.split(/\r?\n/).filter(line=>line.trim().length>0);
   }
   private async launch(id:string,kind:'pair'|'stream'):Promise<LocalState> {
     if(this.child)throw new Error('请先结束当前配对或串流');

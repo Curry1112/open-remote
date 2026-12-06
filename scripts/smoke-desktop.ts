@@ -112,6 +112,8 @@ try {
       return {response,checkboxChecked:false};
     }) as typeof dialog.showMessageBox;
     await clipboard.writeText(ownedTexts[0]);
+    const actual=await clipboard.readText();
+    if(actual!==ownedTexts[0])throw new Error(`Smoke clipboard mismatch: ${JSON.stringify({empty:actual==='',lfEquivalent:actual.replace(/\r\n/g,'\n')===ownedTexts[0]})}`);
   },[sentText,receivedText]);
   try {
     const send=page.getByRole('button',{name:'发送当前文本',exact:true});
@@ -126,6 +128,7 @@ try {
     assert.equal(await page.evaluate(()=>(window as any).__clipboardReadAllowed),false);
     await page.evaluate(()=>{delete (window as any).__clipboardReadAllowed;});
     assert.deepEqual((await request('/clipboard','GET',undefined,guest.token)).messages,[]);
+    assert.equal(await application.evaluate(({clipboard},text)=>clipboard.readText().then(value=>value===text),sentText),true,'Smoke clipboard changed before confirmed send');
     await application.evaluate(()=>{(globalThis as any).__clipboardSmoke.responses.push(1);});
     await send.click();
     await page.waitForFunction(()=>!document.querySelector('.operation-note'));
@@ -266,6 +269,73 @@ try {
   assert.deepEqual(protectedState,{encrypted:true,account:'smoke-host',token:true,deviceToken:true,bitrate:20});
   checks.push('actual Windows safeStorage encrypts persisted account and device credentials');
   await page.locator('.share-result .text-button').click();
+  const fixtureExe=join(output,'Moonlight.exe');
+  await writeFile(fixtureExe,'');
+  const {device:remote,deviceToken}=await request('/devices','POST',{name:'Smoke Stream Target',address:'stream-target.invalid',network:'manual',platform:'win32'},guest.token);
+  await request(`/devices/${remote.id}/heartbeat`,'POST',{},deviceToken);
+  const remoteShare=await request(`/devices/${remote.id}/share`,'POST',{},guest.token);
+  await page.getByLabel('设备分享码',{exact:true}).fill(remoteShare.code);
+  await page.getByRole('button',{name:'添加设备',exact:true}).click();
+  const remoteCard=page.locator('.device-card').filter({has:page.getByRole('heading',{name:'Smoke Stream Target',exact:true})});
+  await remoteCard.getByRole('button',{name:'申请连接',exact:true}).click();
+  const {requests}=await request(`/devices/${remote.id}/heartbeat`,'POST',{},deviceToken);
+  assert.equal(requests.length,1);
+  await request(`/sessions/${requests[0].id}/decision`,'POST',{approve:true},deviceToken);
+  // An inert executable and a test-only list IPC keep this UI check off the actual media/network path.
+  await application.evaluate(({dialog,ipcMain},{path,deviceId})=>{
+    const saved={open:dialog.showOpenDialog,deviceId,apps:['Desktop','Virtual Display',' 游戏, "测试" '],fail:false};
+    (globalThis as any).__appSmoke=saved;
+    dialog.showOpenDialog=async()=>({canceled:false,filePaths:[path]});
+    ipcMain.removeHandler('open-remote:listApps');
+    ipcMain.handle('open-remote:listApps',(_event,id)=>{
+      if(id!==saved.deviceId)throw new Error('Unexpected list target');
+      if(saved.fail)throw new Error('受控应用列表读取失败');
+      return saved.apps;
+    });
+  },{path:fixtureExe,deviceId:remote.id});
+  try {
+    await page.evaluate(()=>window.openRemote.chooseComponent('moonlight'));
+    const list=remoteCard.getByRole('button',{name:'读取主机应用列表',exact:true});
+    const virtualNote='本次列表包含 Virtual Display。选择该应用、保存后可开始虚拟显示串流；虚拟显示不保证物理屏熄灭。';
+    const absentNote='本次列表未包含 Virtual Display。需要虚拟显示时，请在被控端检查 Apollo 与现有驱动后重新读取。';
+    await list.click();
+    await expect(remoteCard.getByText(virtualNote,{exact:true})).toBeVisible();
+    const app=remoteCard.getByLabel('主机应用',{exact:true});
+    for(const name of ['Virtual Display',' 游戏, "测试" ']) {
+      await app.selectOption(name);
+      await remoteCard.getByRole('button',{name:'保存应用选择',exact:true}).click();
+      await expect.poll(()=>page.evaluate(async()=>(await window.openRemote.state()).config.profile.app)).toBe(name);
+    }
+    await remoteCard.screenshot({path:join(output,'virtual-display.png')});
+    checks.push('controlled advertised Virtual Display guide and exact app selection persist through the real settings IPC; no media process launched');
+    await application.evaluate(()=>{(globalThis as any).__appSmoke.apps=['Desktop',' Virtual Display '];});
+    await list.click();
+    await expect(remoteCard.getByText(absentNote,{exact:true})).toBeVisible();
+    await application.evaluate(()=>{(globalThis as any).__appSmoke.apps=[];});
+    await list.click();
+    await expect(remoteCard.getByText('主机未返回应用。请确认已完成 Moonlight 配对，并在主机上检查应用配置。',{exact:true})).toBeVisible();
+    await application.evaluate(()=>{(globalThis as any).__appSmoke.apps=['Desktop','Virtual Display'];});
+    await list.click();
+    await expect(remoteCard.getByText(virtualNote,{exact:true})).toBeVisible();
+    await app.selectOption('Desktop');
+    await remoteCard.getByRole('button',{name:'保存应用选择',exact:true}).click();
+    await expect.poll(()=>page.evaluate(async()=>(await window.openRemote.state()).config.profile.app)).toBe('Desktop');
+    await application.evaluate(()=>{(globalThis as any).__appSmoke.fail=true;});
+    await list.click();
+    await expect(page.getByRole('alert').filter({hasText:'受控应用列表读取失败'})).toBeVisible();
+    await expect(remoteCard.getByText(virtualNote,{exact:true})).toHaveCount(0);
+    await expect(app).toHaveCount(0);
+    checks.push('missing, whitespace-different and empty app lists have distinct factual guidance; a failed reload clears the old capability');
+  } finally {
+    await application.evaluate(({dialog,ipcMain})=>{
+      dialog.showOpenDialog=(globalThis as any).__appSmoke.open;
+      ipcMain.removeHandler('open-remote:listApps');delete (globalThis as any).__appSmoke;
+    });
+    await request(`/devices/${remote.id}/access`,'DELETE',{},guest.token);
+    await request(`/devices/${remote.id}`,'DELETE',{},guest.token);
+  }
+  await expect(remoteCard).toHaveCount(0,{timeout:15_000});
+  await page.getByRole('button',{name:'关闭错误提示',exact:true}).click();
   await page.screenshot({path:join(output,'devices.png'),fullPage:true});
   await page.getByRole('button',{name:'设置',exact:true}).click();
   await page.screenshot({path:join(output,'settings.png'),fullPage:true});
