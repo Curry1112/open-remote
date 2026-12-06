@@ -101,6 +101,18 @@ function Ipv4-Range([string] $Cidr) {
     return @($start, [uint64]($start + $size - 1))
 }
 
+function Exit-Diagnostic([int] $Code, [string] $Output) {
+    $markers = [ordered]@{
+        'panic' = '!PANIC!'; 'config-parse' = 'failed to parse config file'
+        'arguments' = 'unexpected argument|invalid value'; 'access-denied' = 'Access is denied|os error 5'
+        'address-in-use' = 'os error 10048'; 'wintun' = 'wintun'; 'windivert' = 'windivert'
+        'library-load' = 'LoadLibrary|os error 126'; 'instances-stopped' = 'some instances stopped with errors'
+    }
+    $matched = @($markers.Keys | Where-Object { $Output -match $markers[$_] })
+    # Only fixed labels leave memory; error text may contain the complete secret configuration.
+    return "Owned core exit code: $Code (0x$($Code.ToString('X8'))); diagnostic markers: $($matched -join ',')."
+}
+
 function Free-Port {
     $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
     try { $listener.Start(); return $listener.LocalEndpoint.Port } finally { $listener.Stop() }
@@ -228,14 +240,19 @@ disable_p2p = true
 disable_tcp_hole_punching = true
 disable_udp_hole_punching = true
 "@
-        $script:stage = 'start owned core with stdin configuration and logs disabled'
-        $script:core = New-CoreProcess 'easytier-core.exe' @('--config-file', '-', '--rpc-portal', "127.0.0.1:$rpcPort", '--console-log-level', 'off', '--file-log-level', 'off')
+        $script:stage = 'start owned core with stdin configuration and error output held in memory'
+        $script:core = New-CoreProcess 'easytier-core.exe' @('--config-file', '-', '--rpc-portal', "127.0.0.1:$rpcPort", '--console-log-level', 'error', '--file-log-level', 'off')
         $null = $script:core.Start()
         $script:coreOutput = $script:core.StandardOutput.ReadToEndAsync()
         $script:coreError = $script:core.StandardError.ReadToEndAsync()
         $script:core.StandardInput.Write($configuration)
         $script:core.StandardInput.Close()
         Wait-Condition 'real instance RPC reports the exact instance ID and IPv4' {
+            if ($script:core.HasExited) {
+                $script:core.WaitForExit()
+                $output = $script:coreOutput.GetAwaiter().GetResult() + $script:coreError.GetAwaiter().GetResult()
+                [Console]::Error.WriteLine((Exit-Diagnostic $script:core.ExitCode $output))
+            }
             Require (-not $script:core.HasExited) 'owned core stays running during startup'
             $node = Read-Node $rpcPort $instanceId
             return $null -ne $node -and $node.inst_id -ceq $instanceId -and $node.ipv4_addr -ceq "$address/30" -and $node.hostname -ceq 'or-ci-host'

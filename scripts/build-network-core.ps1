@@ -92,3 +92,12 @@ $manifest = [ordered]@{
 }
 $manifest | ConvertTo-Json -Depth 3 | Set-Content -LiteralPath (Join-Path $outputPath 'build.json') -Encoding utf8NoBOM
 Write-Host 'Built pinned EasyTier core and CLI with verified Wintun for the isolated runner smoke test.'
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+$visualStudio = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($visualStudio)) { throw 'MSVC installation was not found for PE dependency diagnostics.' }
+$msvc = Get-ChildItem -LiteralPath (Join-Path $visualStudio 'VC/Tools/MSVC') -Directory | Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
+$dumpbin = Join-Path $msvc.FullName 'bin/Hostx64/x64/dumpbin.exe'
+foreach ($fileName in @('easytier-core.exe', 'easytier-cli.exe')) {
+    & $dumpbin /DEPENDENTS (Join-Path $outputPath $fileName)
+    if ($LASTEXITCODE -ne 0) { throw 'Could not inspect the built PE dependencies.' }
+}
