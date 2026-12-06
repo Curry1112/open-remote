@@ -33,4 +33,4 @@
 ## 4. 文档与交付
 
 - [x] README、architecture、roadmap、validation 明确“手动文本交换”，保留自动同步、文件传输及真实异地验收未完成项。
-- [ ] 更新草稿 PR，提交开发分支，检查 CI 至终态；不部署公网服务、不改现有网络、不标记完整产品目标完成。
+- [x] 更新草稿 PR，提交开发分支，检查 [CI 至成功终态](https://github.com/Curry1112/open-remote/actions/runs/47666180152)；不部署公网服务、不改现有网络、不标记完整产品目标完成。
