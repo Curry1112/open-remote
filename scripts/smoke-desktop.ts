@@ -94,7 +94,9 @@ try {
   const sentText='Open Remote host clipboard · 中文\nsecond line';
   const receivedText='Open Remote guest clipboard · 接收';
   await application.evaluate(async({clipboard,ClipboardItem,dialog},ownedTexts)=>{
-    const items=await Promise.all((await clipboard.read()).map(async item=>new ClipboardItem(Object.fromEntries(await Promise.all(item.types.map(async type=>[type,await item.getType(type)]))))));
+    const backup={async copy(items:Electron.ClipboardItem[]){return Promise.all(items.filter(item=>item.types.length>0).map(async item=>new ClipboardItem(Object.fromEntries(await Promise.all(item.types.map(async type=>[type,await item.getType(type)]))))));}};
+    if((await backup.copy([{types:[],async getType(){throw new Error('Empty clipboard has no data');}}])).length!==0)throw new Error('Empty clipboard items must not be copied');
+    const items=await backup.copy(await clipboard.read());
     const saved={items,showMessageBox:dialog.showMessageBox,ownedTexts,responses:[] as number[],prompts:[] as any[],hold:null as ReturnType<typeof Promise.withResolvers<void>>|null,waiting:null as ReturnType<typeof Promise.withResolvers<void>>|null};
     (globalThis as any).__clipboardSmoke=saved;
     dialog.showMessageBox=(async(...args:any[])=>{

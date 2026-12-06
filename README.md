@@ -59,7 +59,7 @@ npm run build
 npm run package:win
 ```
 
-`smoke:desktop` 在 Windows 上构建并启动真实 Electron，通过隔离的本机数据目录和临时管理服务检查界面、IPC、账户/设备流程、系统加密及系统剪贴板。剪贴板确认分支使用受控原生弹窗返回值，实际读写系统剪贴板；测试保存全部原始格式并在结束后恢复，如检测到用户新复制的内容则保留该内容。它不会启动真实 Moonlight 串流，结果写入被 Git 忽略的 `local/smoke-*`。`build:server` 生成 `apps/server/dist/main.js`；完整构建还生成 Electron 主进程、preload 和界面资源。Windows 打包输出 `release/Open Remote Setup 0.1.0.exe` 与 `release/win-unpacked/`。当前配置为按用户安装，可选择目录，卸载默认保留应用数据；未配置发布者代码签名或自动更新发布。生成文件不代表已通过干净安装、升级、卸载、驱动兼容或真实串流验收。
+`smoke:desktop` 在 Windows 上构建并启动真实 Electron，通过隔离的本机数据目录和临时管理服务检查界面、IPC、账户/设备流程、系统加密及系统剪贴板。剪贴板确认分支使用受控原生弹窗返回值，实际读写系统剪贴板；测试保存 Electron 可枚举并读取的原始格式，结束后条件恢复，如检测到用户新复制的内容则保留该内容。系统未向 Electron 暴露的专有格式无法保证恢复，烟测应在专用测试用户或 CI 中运行。它不会启动真实 Moonlight 串流，结果写入被 Git 忽略的 `local/smoke-*`。`build:server` 生成 `apps/server/dist/main.js`；完整构建还生成 Electron 主进程、preload 和界面资源。Windows 打包输出 `release/Open Remote Setup 0.1.0.exe` 与 `release/win-unpacked/`。当前配置为按用户安装，可选择目录，卸载默认保留应用数据；未配置发布者代码签名或自动更新发布。生成文件不代表已通过干净安装、升级、卸载、驱动兼容或真实串流验收。
 
 ## 网络与授权限制
 
