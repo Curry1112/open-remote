@@ -48,7 +48,7 @@ try {
     $env:OPEN_REMOTE_NETWORK_TEST_PASSWORD = $password
     $env:OPEN_REMOTE_NETWORK_TEST_SID = $ownedUserSid.Value
     $password = $null
-    $testOutput = @(& $testBinary -test.v -test.count=1 2>&1)
+    $testOutput = @(& $testBinary '-test.v' '-test.count=1' 2>&1)
     $testExitCode = $LASTEXITCODE
     $testOutput | ForEach-Object { Write-Host $_ }
     $report = $testOutput -join "`n"
