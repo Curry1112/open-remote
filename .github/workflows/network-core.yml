@@ -8,12 +8,14 @@ on:
       - 'engines/network/**'
       - 'scripts/build-network-core.ps1'
       - 'scripts/smoke-network-core.ps1'
+      - 'scripts/smoke-network-payload.ps1'
   pull_request:
     paths:
       - '.github/workflows/network-core.yml'
       - 'engines/network/**'
       - 'scripts/build-network-core.ps1'
       - 'scripts/smoke-network-core.ps1'
+      - 'scripts/smoke-network-payload.ps1'
   workflow_dispatch:
 
 permissions:
@@ -43,3 +45,9 @@ jobs:
         run: ./scripts/build-network-core.ps1
       - name: Verify real TUN and owned process lifecycle
         run: ./scripts/smoke-network-core.ps1
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: engines/network/go.mod
+          cache-dependency-path: engines/network/go.sum
+      - name: Verify protected payload files and ordinary-user boundary
+        run: ./scripts/smoke-network-payload.ps1
