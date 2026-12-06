@@ -1,0 +1,45 @@
+name: Network core
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/network-core.yml'
+      - 'engines/network/**'
+      - 'scripts/build-network-core.ps1'
+      - 'scripts/smoke-network-core.ps1'
+  pull_request:
+    paths:
+      - '.github/workflows/network-core.yml'
+      - 'engines/network/**'
+      - 'scripts/build-network-core.ps1'
+      - 'scripts/smoke-network-core.ps1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-core:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check out pinned official EasyTier source
+        uses: actions/checkout@v6
+        with:
+          repository: EasyTier/EasyTier
+          ref: 8428a89d2dabc94c97d370ec607c6ca142473626
+          path: local/upstream-easytier-v2.6.4
+          persist-credentials: false
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install 1.95.0 --profile minimal --target x86_64-pc-windows-msvc
+      - name: Build controlled core and CLI
+        run: ./scripts/build-network-core.ps1
+      - name: Verify real TUN and owned process lifecycle
+        run: ./scripts/smoke-network-core.ps1
