@@ -146,8 +146,8 @@ func (f *nativeFixture) descriptor(path, sddl string) {
 		f.t.Fatal("cannot open fixture security descriptor")
 	}
 	defer windows.CloseHandle(handle)
-	if windows.SetSecurityInfo(handle, windows.SE_FILE_OBJECT, flags, owner, nil, dacl, nil) != nil {
-		f.t.Fatal("cannot change fixture security descriptor")
+	if err := windows.SetSecurityInfo(handle, windows.SE_FILE_OBJECT, flags, owner, nil, dacl, nil); err != nil {
+		f.t.Fatalf("cannot change fixture security descriptor: %v (status %d)", err, err)
 	}
 }
 
