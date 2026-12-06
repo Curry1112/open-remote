@@ -17,6 +17,10 @@ type SessionRow = {
   device_name: string; address: string; network: Network;
 };
 type Actor = { type: 'user' | 'device' | 'system'; id: string };
+type ClipboardEntry = {
+  id: string; sessionId: string; from: 'host' | 'requester'; senderName: string; byteLength: number;
+  createdAt: number; expiresAt: number; recipient: Actor; text: string;
+};
 type Params = { id: string };
 type DeviceInput = { name: string; platform: string; address: string; network: Network };
 type DbValue = string | number | null;
@@ -29,6 +33,9 @@ const userActor = (id: string): Actor => ({ type: 'user', id });
 const LOGIN_TTL = 7 * 24 * 60 * 60 * 1000;
 const HEARTBEAT_TTL = 45_000;
 const PENDING_TTL = 120_000;
+const CLIPBOARD_TTL = 120_000;
+const CLIPBOARD_BYTES = 16 * 1024;
+const CLIPBOARD_CAPACITY = 512;
 
 class ApiError extends Error {
   constructor(readonly statusCode: number, message: string) { super(message); }
@@ -112,6 +119,7 @@ export async function createApp(options: { databasePath: string; inviteCode: str
   const get = <T>(sql: string, ...values: DbValue[]) => db.prepare(sql).get(...values) as T | undefined;
   const all = <T>(sql: string, ...values: DbValue[]) => db.prepare(sql).all(...values) as T[];
   const run = (sql: string, ...values: DbValue[]) => { db.prepare(sql).run(...values); };
+  const clipboard = new Map<string, ClipboardEntry>();
   function transaction<T>(fn: () => T): T {
     db.exec('BEGIN IMMEDIATE');
     try { const result = fn(); db.exec('COMMIT'); return result; }
@@ -172,6 +180,9 @@ export async function createApp(options: { databasePath: string; inviteCode: str
   }
   function setSessionStatus(s: SessionRow, status: SessionRow['status'], actor: Actor, action: string) {
     run('UPDATE sessions SET status = ?, updated_at = ? WHERE id = ?', status, now(), s.id);
+    if (status !== 'approved') {
+      for (const message of clipboard.values()) if (message.sessionId === s.id) clipboard.delete(message.id);
+    }
     audit(action, actor, [s.owner_id, s.requester_id], s.device_id, s.id);
   }
   function expirePending() {
@@ -196,6 +207,41 @@ export async function createApp(options: { databasePath: string; inviteCode: str
     const rows = all<SessionRow>(`${sessionSelect} WHERE s.device_id = ? AND s.status IN ('pending','approved')${sharedOnly ? ' AND s.requester_id <> d.owner_id' : ''}`, deviceId);
     for (const session of rows) setSessionStatus(session, 'ended', actor, 'session.ended');
   }
+  function clipboardIdentity(request: FastifyRequest): Actor {
+    let token: string;
+    try { token = bearer(request); } catch { throw new ApiError(404, 'Clipboard not found'); }
+    const user = findUser(token);
+    if (user) return userActor(user.id);
+    const device = findDeviceToken(token);
+    if (!device) throw new ApiError(404, 'Clipboard not found');
+    return { type: 'device', id: device.id };
+  }
+  function clipboardSession(actor: Actor, id: string) {
+    const session = sessionById(id);
+    const from: ClipboardEntry['from'] | null = actor.type === 'user' && actor.id === session.requester_id ? 'requester'
+      : actor.type === 'device' && actor.id === session.device_id ? 'host' : null;
+    if (!from) throw new ApiError(404, 'Clipboard not found');
+    const device = get<DeviceRow>('SELECT * FROM devices WHERE id = ?', session.device_id)!;
+    if (session.status !== 'approved' || device.deleted_at !== null || !deviceView(device).online) throw new ApiError(409, 'Session is unavailable');
+    return { actor, session, device, from };
+  }
+  function expireClipboard() {
+    for (const message of clipboard.values()) if (message.expiresAt <= now()) clipboard.delete(message.id);
+  }
+  function clipboardRecipient(request: FastifyRequest, id: string) {
+    const actor = clipboardIdentity(request); expireClipboard();
+    const message = clipboard.get(id);
+    if (!message || message.recipient.type !== actor.type || message.recipient.id !== actor.id) throw new ApiError(404, 'Clipboard not found');
+    return { actor, message };
+  }
+  function clipboardView(message: ClipboardEntry) {
+    return { id: message.id, sessionId: message.sessionId, from: message.from, senderName: message.senderName,
+      byteLength: message.byteLength, createdAt: iso(message.createdAt), expiresAt: iso(message.expiresAt) };
+  }
+  function clipboardKey(request: FastifyRequest) {
+    const actor = clipboardIdentity(request);
+    return `${actor.type}:${actor.id}`;
+  }
   const fakeSalt = randomBytes(16).toString('hex');
   const fakeHash = randomBytes(64).toString('hex');
   async function passwordMatches(password: string, user: UserRow | undefined) {
@@ -205,7 +251,9 @@ export async function createApp(options: { databasePath: string; inviteCode: str
   }
 
   const app = Fastify({ trustProxy, bodyLimit: 16 * 1024, ajv: { customOptions: { removeAdditional: false, coerceTypes: false } } });
-  app.addHook('onClose', async () => { db.close(); });
+  const clipboardCleanup = setInterval(expireClipboard, 10_000);
+  clipboardCleanup.unref();
+  app.addHook('onClose', async () => { clearInterval(clipboardCleanup); clipboard.clear(); db.close(); });
   app.setErrorHandler((error, _request, reply) => {
     const known = error instanceof ApiError;
     const status = error instanceof Error && 'statusCode' in error && typeof error.statusCode === 'number' ? error.statusCode : 500;
@@ -216,6 +264,7 @@ export async function createApp(options: { databasePath: string; inviteCode: str
   app.setNotFoundHandler((_request, reply) => reply.code(404).send({ message: 'Not found' }));
   await app.register(rateLimit, { global: false });
   const authLimit = { rateLimit: { max: 10, timeWindow: '1 minute', groupId: 'authentication' } };
+  const clipboardWriteLimit = { rateLimit: { max: 60, timeWindow: '1 minute', groupId: 'clipboard-write', keyGenerator: clipboardKey } };
   app.get('/health', async () => ({ ok: true }));
 
   app.post<{ Body: { username: string; password: string; inviteCode: string } }>('/v1/auth/register', {
@@ -373,6 +422,55 @@ export async function createApp(options: { databasePath: string; inviteCode: str
     expirePending(); const session = sessionById(request.params.id); const actor = sessionActor(request, session, true);
     if (session.status === 'pending' || session.status === 'approved') transaction(() => setSessionStatus(session, 'ended', actor, 'session.ended'));
     return { session: sessionView(sessionById(session.id)) };
+  });
+  app.post<{ Params: Params; Body: { text: string } }>('/v1/sessions/:id/clipboard', {
+    config: clipboardWriteLimit, bodyLimit: CLIPBOARD_BYTES * 6 + 1024,
+    onRequest: async request => { clipboardSession(clipboardIdentity(request), request.params.id); },
+    schema: { params: idParams, body: objectSchema({ text: { type: 'string' } }, ['text']) },
+  }, async (request, reply) => {
+    const { actor, session, device, from } = clipboardSession(clipboardIdentity(request), request.params.id);
+    const text = request.body.text;
+    if (!text.length || text.includes('\u0000')) throw new ApiError(400, 'Clipboard text is invalid');
+    const byteLength = Buffer.byteLength(text, 'utf8');
+    if (byteLength > CLIPBOARD_BYTES) throw new ApiError(413, 'Clipboard text is too large');
+    expireClipboard();
+    const previous = [...clipboard.values()].find(message => message.sessionId === session.id && message.from === from);
+    if (!previous && clipboard.size >= CLIPBOARD_CAPACITY) throw new ApiError(429, 'Clipboard queue is full');
+    const createdAt = now();
+    const message: ClipboardEntry = { id: randomUUID(), sessionId: session.id, from,
+      senderName: from === 'requester' ? session.requester_name : device.name, byteLength, createdAt, expiresAt: createdAt + CLIPBOARD_TTL,
+      recipient: from === 'requester' ? { type: 'device', id: session.device_id } : userActor(session.requester_id), text };
+    transaction(() => audit('clipboard.sent', actor, [session.owner_id, session.requester_id], session.device_id, session.id));
+    if (previous) clipboard.delete(previous.id);
+    clipboard.set(message.id, message);
+    return reply.code(201).send({ message: clipboardView(message) });
+  });
+  app.get('/v1/clipboard', {
+    config: { rateLimit: { max: 120, timeWindow: '1 minute', groupId: 'clipboard-poll', keyGenerator: clipboardKey } },
+    onRequest: async request => { clipboardIdentity(request); },
+  }, async request => {
+    const actor = clipboardIdentity(request); expireClipboard();
+    return { messages: [...clipboard.values()].filter(message => message.recipient.type === actor.type && message.recipient.id === actor.id).map(clipboardView) };
+  });
+  app.post<{ Params: Params }>('/v1/clipboard/:id/take', {
+    config: clipboardWriteLimit, schema: { params: idParams },
+    onRequest: async request => { const { actor, message } = clipboardRecipient(request, request.params.id); clipboardSession(actor, message.sessionId); },
+  }, async request => {
+    const { actor, message } = clipboardRecipient(request, request.params.id);
+    const { session } = clipboardSession(actor, message.sessionId);
+    transaction(() => audit('clipboard.received', actor, [session.owner_id, session.requester_id], session.device_id, session.id));
+    clipboard.delete(message.id);
+    return { text: message.text };
+  });
+  app.delete<{ Params: Params }>('/v1/clipboard/:id', {
+    config: clipboardWriteLimit, schema: { params: idParams },
+    onRequest: async request => { clipboardRecipient(request, request.params.id); },
+  }, async request => {
+    const { actor, message } = clipboardRecipient(request, request.params.id);
+    const session = sessionById(message.sessionId);
+    transaction(() => audit('clipboard.dismissed', actor, [session.owner_id, session.requester_id], session.device_id, session.id));
+    clipboard.delete(message.id);
+    return { ok: true };
   });
   app.get('/v1/audit', async request => {
     const user = requireUser(request);

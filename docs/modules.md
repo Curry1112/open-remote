@@ -13,6 +13,14 @@
 
 Apollo v0.4.6 的兼容性不能仅由 Sunshine 当前文档推定。已保存的 Moonlight 配对证书、应用列表和虚拟显示配置都属于现有状态；升级或替换前要备份并在副本/测试设备验证。本项目不自动调用驱动安装器，也不将下载最新 Sunshine 作为修复旧 Apollo 的默认步骤。
 
+## 剪贴板与文件能力核查
+
+Moonlight Qt v6.2.0 没有独立的剪贴板/文件传输 CLI；本地文本粘贴快捷键通过输入事件发送，不能作为双向剪贴板接口。[CLI 源码](https://github.com/moonlight-stream/moonlight-qt/blob/v6.2.0/app/cli/commandlineparser.cpp)
+
+Apollo v0.4.6 提供 `/actions/clipboard?type=text`，但要求配对客户端 TLS 证书、相应权限及同一客户端正在串流；Sunshine v2026.914.233613 没有对应接口。直接复用会需要媒体客户端凭据或上游 IPC 改动，本项目不读取 Moonlight 长期私钥。因此当前通用手动文本通路复用管理会话授权与 Electron v45.6.1 的异步 `clipboard.readText/writeText`，避免依赖某个媒体分支。[Apollo 接口源码](https://github.com/ClassicOldSong/Apollo/blob/v0.4.6/src/nvhttp.cpp#L1509)、[Electron 剪贴板文档](https://github.com/electron/electron/blob/v45.6.1/docs/api/clipboard.md)
+
+Tailscale v1.106.4 的 Taildrop 有 `file cp/get`，可访问范围由 tailnet 与文件共享能力决定；EasyTier v2.6.4 不提供通用剪贴板或文件接口。Taildrop 可作为后续 Tailscale 专用适配候选，当前没有把它宣称为两个网络的通用文件传输。[Taildrop CLI 源码](https://github.com/tailscale/tailscale/blob/v1.106.4/cmd/tailscale/cli/file.go)
+
 ## 自托管服务与可选网络模块
 
 | 模块 | 核对版本／许可 | 角色与限制 | 官方来源 |

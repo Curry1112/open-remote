@@ -13,10 +13,13 @@ const userData=join(output,'user-data');
 await mkdir(output,{recursive:true});
 const inviteCode=randomBytes(24).toString('hex');
 const password=randomBytes(24).toString('hex');
-const server=await createApp({databasePath:':memory:',inviteCode});
+let clockOffset=0;
+const server=await createApp({databasePath:':memory:',inviteCode,now:()=>Date.now()+clockOffset});
 let holdSave=false;
+let clipboardPolls=0;
 const saveEntered=Promise.withResolvers<void>();
 const releaseSave=Promise.withResolvers<void>();
+server.addHook('onRequest',async request=>{if(request.method==='GET'&&request.url==='/v1/clipboard')clipboardPolls++;});
 server.addHook('preHandler',async request=>{
   if(holdSave&&request.method==='PATCH'){saveEntered.resolve();await releaseSave.promise;}
 });
@@ -27,6 +30,20 @@ delete env.OPEN_REMOTE_DEV_URL;
 let application:Awaited<ReturnType<typeof electron.launch>>|undefined;
 const errors:string[]=[];
 const checks:string[]=[];
+async function restoreClipboard() {
+  if(!application)return;
+  await application.evaluate(async({clipboard,dialog})=>{
+    const saved=(globalThis as any).__clipboardSmoke;
+    if(!saved)return;
+    saved.hold?.resolve();
+    dialog.showMessageBox=saved.showMessageBox;
+    // Do not replace something the user copied while this check was running.
+    if(saved.ownedTexts.includes(await clipboard.readText())) {
+      if(saved.items.length)await clipboard.write(saved.items);else clipboard.clear();
+    }
+    delete (globalThis as any).__clipboardSmoke;
+  });
+}
 try {
   application=await electron.launch({executablePath:String(electronPath),args:[resolve('apps/desktop')],env,timeout:45_000});
   const page=await application.firstWindow();
@@ -34,6 +51,8 @@ try {
   await page.getByRole('heading',{name:'登录控制服务',exact:true}).waitFor();
   assert.equal(await page.evaluate(()=>typeof (window as any).require),'undefined');
   checks.push('production renderer loaded with Node unavailable');
+  assert.deepEqual(await page.evaluate(()=>['sendClipboard','receiveClipboard','dismissClipboard'].map(key=>typeof (window.openRemote as any)[key])),['function','function','function']);
+  assert.equal(await page.evaluate(()=>Object.keys(window.openRemote).some(key=>/^(read|write)(Text|Clipboard)$/.test(key))),false);
   await page.getByRole('button',{name:'设置',exact:true}).click();
   await page.getByLabel('控制服务地址',{exact:true}).fill(serverUrl);
   await page.getByLabel('本机设备名称',{exact:true}).fill('Smoke Host');
@@ -72,6 +91,90 @@ try {
   const sessions=await fetch(`${serverUrl}/v1/sessions`,{headers:{Authorization:`Bearer ${guest.token}`}}).then(r=>r.json()) as any;
   assert.equal(sessions.sessions.find((s:any)=>s.id===session.id)?.status,'approved');
   checks.push('real share claim, incoming heartbeat, UI approval reflected by server');
+  const sentText='Open Remote host clipboard · 中文\nsecond line';
+  const receivedText='Open Remote guest clipboard · 接收';
+  await application.evaluate(async({clipboard,ClipboardItem,dialog},ownedTexts)=>{
+    const items=await Promise.all((await clipboard.read()).map(async item=>new ClipboardItem(Object.fromEntries(await Promise.all(item.types.map(async type=>[type,await item.getType(type)]))))));
+    const saved={items,showMessageBox:dialog.showMessageBox,ownedTexts,responses:[] as number[],prompts:[] as any[],hold:null as ReturnType<typeof Promise.withResolvers<void>>|null,waiting:null as ReturnType<typeof Promise.withResolvers<void>>|null};
+    (globalThis as any).__clipboardSmoke=saved;
+    dialog.showMessageBox=(async(...args:any[])=>{
+      const options=args.at(-1);
+      saved.prompts.push({title:options.title,defaultId:options.defaultId,cancelId:options.cancelId});
+      const response=saved.responses.shift();
+      if(response===undefined)throw new Error('Unexpected native confirmation');
+      if(saved.hold){saved.waiting!.resolve();await saved.hold.promise;saved.hold=null;}
+      return {response,checkboxChecked:false};
+    }) as typeof dialog.showMessageBox;
+    await clipboard.writeText(ownedTexts[0]);
+  },[sentText,receivedText]);
+  try {
+    const send=page.getByRole('button',{name:'发送当前文本',exact:true});
+    await page.getByLabel('剪贴板接收方',{exact:true}).selectOption(session.id);
+    await send.evaluate(button=>button.addEventListener('click',()=>{
+      void navigator.clipboard.readText().then(()=>{(window as any).__clipboardReadAllowed=true;},()=>{(window as any).__clipboardReadAllowed=false;});
+    },{once:true}));
+    await application.evaluate(()=>{(globalThis as any).__clipboardSmoke.responses.push(0);});
+    await send.click();
+    await page.waitForFunction(()=>!document.querySelector('.operation-note'));
+    await page.waitForFunction(()=>(window as any).__clipboardReadAllowed!==undefined);
+    assert.equal(await page.evaluate(()=>(window as any).__clipboardReadAllowed),false);
+    await page.evaluate(()=>{delete (window as any).__clipboardReadAllowed;});
+    assert.deepEqual((await request('/clipboard','GET',undefined,guest.token)).messages,[]);
+    await application.evaluate(()=>{(globalThis as any).__clipboardSmoke.responses.push(1);});
+    await send.click();
+    await page.waitForFunction(()=>!document.querySelector('.operation-note'));
+    const {messages}=await request('/clipboard','GET',undefined,guest.token);
+    assert.equal(messages.length,1);
+    assert.equal(messages[0].from,'host');
+    assert.equal((await request(`/clipboard/${messages[0].id}/take`,'POST',{},guest.token)).text,sentText);
+    const {message}=await request(`/sessions/${session.id}/clipboard`,'POST',{text:receivedText},guest.token);
+    await page.getByRole('button',{name:'接收文本',exact:true}).waitFor({timeout:20_000});
+    assert.equal(JSON.stringify(await page.evaluate(()=>window.openRemote.state())).includes(receivedText),false);
+    assert.equal((await page.locator('body').innerText()).includes(receivedText),false);
+    const forbidden=await fetch(`${serverUrl}/v1/clipboard/${message.id}/take`,{method:'POST',headers:{Authorization:`Bearer ${guest.token}`,'Content-Type':'application/json'},body:'{}'});
+    assert.equal(forbidden.status,404);
+    await application.evaluate(()=>{(globalThis as any).__clipboardSmoke.responses.push(0);});
+    await page.getByRole('button',{name:'接收文本',exact:true}).click();
+    await page.waitForFunction(()=>!document.querySelector('.operation-note'));
+    assert.equal(await application.evaluate(({clipboard})=>clipboard.readText()),sentText);
+    assert.equal((await page.evaluate(()=>window.openRemote.state())).clipboard.length,1);
+    await application.evaluate(()=>{(globalThis as any).__clipboardSmoke.responses.push(1);});
+    await page.getByRole('button',{name:'接收文本',exact:true}).click();
+    await page.waitForFunction(()=>!document.querySelector('.operation-note'));
+    assert.equal(await application.evaluate(({clipboard})=>clipboard.readText()),receivedText);
+    assert.equal((await page.evaluate(()=>window.openRemote.state())).clipboard.length,0);
+    checks.push('native confirmation branches gate real OS clipboard send/receive; cancel preserves clipboard and message');
+    await request(`/sessions/${session.id}/clipboard`,'POST',{text:receivedText},guest.token);
+    await page.getByRole('button',{name:'丢弃文本',exact:true}).waitFor({timeout:20_000});
+    await page.getByRole('button',{name:'丢弃文本',exact:true}).click();
+    await page.waitForFunction(()=>!document.querySelector('.operation-note'));
+    assert.equal((await page.evaluate(()=>window.openRemote.state())).clipboard.length,0);
+    const encryptedClipboard=await readFile(join(userData,'state.bin'));
+    assert.equal(await application.evaluate(({safeStorage},{bytes,values})=>values.some(value=>safeStorage.decryptString(Buffer.from(bytes)).includes(value)),{bytes:Array.from(encryptedClipboard),values:[sentText,receivedText]}),false);
+    const confirmations=await application.evaluate(()=>{const saved=(globalThis as any).__clipboardSmoke;return {prompts:saved.prompts,remaining:saved.responses.length};});
+    assert.equal(confirmations.prompts.length,4);
+    assert.equal(confirmations.remaining,0);
+    assert.ok(confirmations.prompts.every((prompt:any)=>prompt.defaultId===0&&prompt.cancelId===0));
+    checks.push('clipboard IPC exposes IDs/metadata only; browser clipboard read denied; sender cannot take; dismiss consumes; plaintext absent from renderer and persisted state');
+    await application.evaluate(()=>{
+      const saved=(globalThis as any).__clipboardSmoke;
+      saved.hold=Promise.withResolvers<void>();saved.waiting=Promise.withResolvers<void>();saved.responses.push(0);
+    });
+    await send.click();
+    await application.evaluate(()=>(globalThis as any).__clipboardSmoke.waiting.promise);
+    clockOffset+=46_000;
+    await delay(15_200);
+    const {devices:whileConfirming}=await request('/devices','GET',undefined,guest.token);
+    assert.equal(whileConfirming.find((device:any)=>device.id===state.deviceId)?.online,true,'A native confirmation must not stop host heartbeats');
+    const pollsBefore=clipboardPolls;
+    const drained=page.evaluate(()=>window.openRemote.dismissClipboard('not-in-local-inbox').then(()=>false,()=>true));
+    await application.evaluate(()=>(globalThis as any).__clipboardSmoke.hold.resolve());
+    assert.equal(await drained,true);
+    await page.waitForFunction(()=>!document.querySelector('.operation-note'));
+    assert.ok(clipboardPolls-pollsBefore<=4,`Native confirmation accumulated ${clipboardPolls-pollsBefore} clipboard polls`);
+    assert.equal((await page.evaluate(()=>window.openRemote.state())).connected,true);
+    checks.push('holding a native confirmation preserves host heartbeats and avoids queued refresh bursts');
+  } finally {await restoreClipboard();}
   const encrypted=await readFile(join(userData,'state.bin'));
   assert.equal(encrypted.includes(Buffer.from(password)),false);
   assert.equal(encrypted.includes(Buffer.from('smoke-host')),false);
@@ -137,6 +240,7 @@ try {
   throw error;
 } finally {
   releaseSave.resolve();
+  await restoreClipboard();
   await application?.close();
   await server.close();
 }

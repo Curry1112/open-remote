@@ -8,6 +8,7 @@ const api:DesktopApi={
   revoke:id=>invoke('revoke',id),remove:id=>invoke('remove',id),request:id=>invoke('request',id),
   decide:(id,approve)=>invoke('decide',id,approve),pair:id=>invoke('pair',id),listApps:id=>invoke('listApps',id),
   stream:id=>invoke('stream',id),stop:()=>invoke('stop'),diagnose:()=>invoke('diagnose'),
+  sendClipboard:id=>invoke('sendClipboard',id),receiveClipboard:id=>invoke('receiveClipboard',id),dismissClipboard:id=>invoke('dismissClipboard',id),
   chooseComponent:id=>invoke('chooseComponent',id),openHostSettings:()=>invoke('openHostSettings'),
   openProject:()=>invoke('openProject'),audit:()=>invoke('audit'),
 };

@@ -32,9 +32,13 @@ export interface Peer {
 export interface Diagnostics {
   components: ComponentStatus[]; peers: Peer[]; warnings: string[];
 }
+export interface ClipboardMessage {
+  id: string; sessionId: string; from: 'host' | 'requester'; senderName: string;
+  byteLength: number; createdAt: string; expiresAt: string;
+}
 export interface LocalState {
   config: LocalConfig; user: User | null; deviceId: string | null;
-  devices: Device[]; sessions: Session[]; incoming: Session[];
+  devices: Device[]; sessions: Session[]; incoming: Session[]; clipboard: ClipboardMessage[];
   diagnostics: Diagnostics; operation: {kind: 'pair' | 'stream'; deviceId: string; pin?: string} | null;
   lastError: string | null; connected: boolean;
 }
@@ -57,6 +61,9 @@ export interface DesktopApi {
   listApps(deviceId: string): Promise<string[]>;
   stream(deviceId: string): Promise<LocalState>;
   stop(): Promise<LocalState>;
+  sendClipboard(sessionId: string): Promise<LocalState>;
+  receiveClipboard(messageId: string): Promise<LocalState>;
+  dismissClipboard(messageId: string): Promise<LocalState>;
   diagnose(): Promise<LocalState>;
   chooseComponent(component: ComponentStatus['id']): Promise<LocalState>;
   openHostSettings(): Promise<void>;

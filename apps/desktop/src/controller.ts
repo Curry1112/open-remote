@@ -1,7 +1,7 @@
 import {randomInt} from 'node:crypto';
 import {platform} from 'node:os';
 import {moonlightArgs,validateAddress,validateConfig} from '@open-remote/core';
-import type {AuditEvent,Device,Diagnostics,LocalConfig,LocalState,Session,User} from '@open-remote/core';
+import type {AuditEvent,ClipboardMessage,Device,Diagnostics,LocalConfig,LocalState,Session,User} from '@open-remote/core';
 import type {StoredState} from '../../../packages/core/src/secure-store.ts';
 
 interface EngineProcess { terminate():void; onExit(callback:(code:number|null,error?:Error)=>void):void }
@@ -18,6 +18,7 @@ export class Controller {
   private devices:Device[]=[];
   private sessions:Session[]=[];
   private incoming:Session[]=[];
+  private clipboard:ClipboardMessage[]=[];
   private diagnostics:Diagnostics={components:[],peers:[],warnings:[]};
   private operation:LocalState['operation']=null;
   private child:EngineProcess|null=null;
@@ -35,7 +36,7 @@ export class Controller {
   }
   snapshot():LocalState {
     return structuredClone({config:this.saved.config,user:this.saved.user,deviceId:this.saved.deviceId,
-      devices:this.devices,sessions:this.sessions,incoming:this.incoming,diagnostics:this.diagnostics,
+      devices:this.devices,sessions:this.sessions,incoming:this.incoming,clipboard:this.clipboard,diagnostics:this.diagnostics,
       operation:this.operation,lastError:this.lastError,connected:this.connected});
   }
   private async api<T>(path:string,method='GET',body?:unknown,device=false,tokenOverride?:string):Promise<T> {
@@ -72,14 +73,18 @@ export class Controller {
           } else throw error;
         }
       }
-      if(!this.saved.token) {this.connected=false;return;}
-      const [{devices},{sessions}]=await Promise.all([
+      if(!this.saved.token) {this.connected=false;this.clipboard=[];return;}
+      const [{devices},{sessions},userInbox,deviceInbox]=await Promise.all([
         this.api<{devices:Device[]}>('/devices'),this.api<{sessions:Session[]}>('/sessions'),
+        this.api<{messages:ClipboardMessage[]}>('/clipboard'),
+        this.saved.deviceId&&this.saved.deviceToken?this.api<{messages:ClipboardMessage[]}>('/clipboard','GET',undefined,true):Promise.resolve({messages:[]}),
       ]);
       this.devices=devices;this.sessions=sessions;this.connected=true;this.lastError=null;
+      this.clipboard=[...userInbox.messages,...deviceInbox.messages];
       if(this.activeSessionId&&!sessions.some(s=>s.id===this.activeSessionId&&s.status==='approved'&&devices.some(d=>d.id===s.deviceId&&d.online)))this.terminate();
     } catch(error) {
       this.connected=false;
+      this.clipboard=[];
       this.lastError=error instanceof Error?error.message:'服务同步失败';
       this.terminate();
       if(error instanceof ApiFailure&&error.status===401) {
@@ -130,7 +135,7 @@ export class Controller {
     if(this.saved.token) {
       try {await this.api('/auth/logout','POST',{});} catch {this.lastError='已清除本机登录；服务不可达，服务器令牌将按到期时间失效。';}
     }
-    this.saved.user=null;this.saved.token=null;this.devices=[];this.sessions=[];this.connected=false;
+    this.saved.user=null;this.saved.token=null;this.devices=[];this.sessions=[];this.clipboard=[];this.connected=false;
     await this.options.store.save(this.saved);
     return this.snapshot();
   }
@@ -212,6 +217,33 @@ export class Controller {
     const active=this.activeSessionId;this.terminate();
     if(active)try {await this.api(`/sessions/${encodeURIComponent(active)}/end`,'POST',{});} catch {this.lastError='本机串流已结束，服务器会话状态尚未同步。';}
     return this.snapshot();
+  }
+  async sendClipboard(sessionId:string,text:string):Promise<LocalState> {
+    await this.refresh();
+    const session=this.sessions.find(item=>item.id===sessionId);
+    if(!this.connected||!this.saved.user||!session||session.status!=='approved')throw new Error('请先登录并等待会话批准。');
+    if(!this.devices.some(device=>device.id===session.deviceId&&device.online))throw new Error('被控设备离线');
+    const host=session.deviceId===this.saved.deviceId;
+    if(!host&&session.requesterId!==this.saved.user.id)throw new Error('仅允许本机会话参与方交换剪贴板文本。');
+    await this.api(`/sessions/${encodeURIComponent(sessionId)}/clipboard`,'POST',{text},host);
+    return this.refresh();
+  }
+  private clipboardMessage(id:string):ClipboardMessage {
+    const message=this.clipboard.find(item=>item.id===id);
+    if(!this.connected||!this.saved.token||!message)throw new Error('剪贴板消息已失效或不在本机收件箱。');
+    return message;
+  }
+  async takeClipboard(id:string):Promise<string> {
+    const message=this.clipboardMessage(id);
+    const {text}=await this.api<{text:string}>(`/clipboard/${encodeURIComponent(id)}/take`,'POST',{},message.from==='requester');
+    this.clipboard=this.clipboard.filter(item=>item.id!==id);
+    return text;
+  }
+  async dismissClipboard(id:string):Promise<LocalState> {
+    const message=this.clipboardMessage(id);
+    await this.api(`/clipboard/${encodeURIComponent(id)}`,'DELETE',undefined,message.from==='requester');
+    this.clipboard=this.clipboard.filter(item=>item.id!==id);
+    return this.refresh();
   }
   async diagnose():Promise<LocalState>{this.diagnostics=await this.options.inspect(this.saved.config);return this.snapshot();}
   async audit():Promise<AuditEvent[]>{return (await this.api<{events:AuditEvent[]}>('/audit')).events;}

@@ -1,4 +1,4 @@
-import {app,BrowserWindow,dialog,ipcMain,Menu,nativeImage,Notification,safeStorage,shell,Tray} from 'electron';
+import {app,BrowserWindow,clipboard,dialog,ipcMain,Menu,nativeImage,Notification,safeStorage,shell,Tray} from 'electron';
 import type {IpcMainInvokeEvent} from 'electron';
 import {spawn} from 'node:child_process';
 import {join} from 'node:path';
@@ -18,6 +18,9 @@ let controller:Controller;
 let quitting=false;
 let cleanupComplete=false;
 let timer:ReturnType<typeof setInterval>|null=null;
+let pendingOperations=0;
+let modalActive=false;
+let refreshTask:Promise<void>|null=null;
 let busy:Promise<unknown>=Promise.resolve();
 const notified=new Set<string>();
 const devUrl=!app.isPackaged&&process.env.OPEN_REMOTE_DEV_URL==='http://127.0.0.1:5173'?process.env.OPEN_REMOTE_DEV_URL:null;
@@ -34,10 +37,17 @@ function handle(name:string,operation:(...args:any[])=>unknown) {
     trusted(event);
     if(quitting)throw new Error('程序正在退出，请稍后重新打开。');
     if(name==='state')return controller.snapshot();
-    const task=busy.then(()=>operation(...args));
+    pendingOperations++;
+    const task=busy.then(()=>operation(...args)).finally(()=>{pendingOperations--;});
     busy=task.catch(()=>{});
     return task;
   });
+}
+async function duringDialog<T>(operation:()=>Promise<T>):Promise<T> {
+  // Keep heartbeats alive during native dialogs while other IPC operations remain queued.
+  modalActive=true;
+  try {return await operation();}
+  finally {modalActive=false;await refreshTask;}
 }
 function id(value:unknown):string {
   if(typeof value!=='string'||!/^[a-zA-Z0-9_-]{1,64}$/.test(value))throw new Error('资源标识无效');
@@ -97,10 +107,34 @@ async function start() {
   handle('request',value=>controller.request(id(value)));handle('decide',(value,approve)=>controller.decide(id(value),approve));
   handle('pair',value=>controller.pair(id(value)));handle('listApps',value=>controller.listApps(id(value)));
   handle('stream',value=>controller.stream(id(value)));handle('stop',()=>controller.stop());
+  handle('sendClipboard',async(value)=>{
+    const sessionId=id(value),state=await controller.refresh();
+    const session=state.sessions.find(item=>item.id===sessionId&&item.status==='approved'&&(item.deviceId===state.deviceId||item.requesterId===state.user?.id));
+    if(!state.connected||!state.user||!session)throw new Error('请先登录并等待会话批准。');
+    const target=session.deviceId===state.deviceId?session.requesterName:session.deviceName;
+    const result=await duringDialog(()=>dialog.showMessageBox(window!,{type:'question',title:'发送剪贴板文本',message:`将当前剪贴板文本发送给「${target}」？`,
+      detail:'确认后读取当前文本，最多 16 KiB，2 分钟内有效。文本经控制服务转发，服务运营者有能力读取内容。',buttons:['取消','发送文本'],defaultId:0,cancelId:0,noLink:true}));
+    if(result.response!==1)return controller.snapshot();
+    const text=await clipboard.readText();
+    if(!text||text.includes('\0')||Buffer.byteLength(text,'utf8')>16*1024)throw new Error('剪贴板需为非空文本，不能包含 NUL，且不能超过 16 KiB UTF-8。');
+    return controller.sendClipboard(sessionId,text);
+  });
+  handle('receiveClipboard',async(value)=>{
+    const messageId=id(value),state=await controller.refresh();
+    const message=state.clipboard.find(item=>item.id===messageId);
+    if(!message)throw new Error('剪贴板消息已失效或不在本机收件箱。');
+    const result=await duringDialog(()=>dialog.showMessageBox(window!,{type:'question',title:'接收剪贴板文本',message:`用「${message.senderName}」发送的文本替换本机剪贴板？`,
+      detail:`文本大小 ${message.byteLength} 字节。接收后消息立即删除；本机剪贴板原有内容将被替换。`,buttons:['取消','接收文本'],defaultId:0,cancelId:0,noLink:true}));
+    if(result.response!==1)return controller.snapshot();
+    const text=await controller.takeClipboard(messageId);
+    try {await clipboard.writeText(text);}catch {throw new Error('文本已取出，但无法写入系统剪贴板。请让对方重新发送。');}
+    return controller.refresh();
+  });
+  handle('dismissClipboard',value=>controller.dismissClipboard(id(value)));
   handle('diagnose',()=>controller.diagnose());handle('audit',()=>controller.audit());
   handle('chooseComponent',async(value:ComponentStatus['id'])=>{
     if(!['moonlight','sunshine','easytier','tailscale'].includes(value))throw new Error('组件无效');
-    const result=await dialog.showOpenDialog(window!,{title:'选择已安装组件',properties:['openFile'],filters:[{name:'Windows executable',extensions:['exe']}]});
+    const result=await duringDialog(()=>dialog.showOpenDialog(window!,{title:'选择已安装组件',properties:['openFile'],filters:[{name:'Windows executable',extensions:['exe']}]}));
     if(result.canceled)return controller.snapshot();
     checkExecutable(value,result.filePaths[0]);
     return controller.setComponent(value,result.filePaths[0]);
@@ -109,8 +143,8 @@ async function start() {
   handle('openProject',()=>shell.openExternal('https://github.com/Curry1112/open-remote'));
   if(devUrl)await window.loadURL(devUrl);else await window.loadFile(page);
   timer=setInterval(()=>{
-    if(quitting)return;
-    const task=busy.then(async()=>{
+    if(quitting||refreshTask||(pendingOperations>0&&!modalActive))return;
+    const task=(async()=>{
       const state=await controller.refresh();
       for(const request of state.incoming)if(!notified.has(request.id)){
         notified.add(request.id);
@@ -119,8 +153,9 @@ async function start() {
           notification.on('click',show);notification.show();
         }
       }
-    });
-    busy=task.catch(()=>{});
+    })();
+    refreshTask=task.catch(()=>{}).finally(()=>{refreshTask=null;});
+    busy=Promise.all([busy,refreshTask]).then(()=>{});
   },3000);
   app.on('before-quit',event=>{
     if(cleanupComplete)return;
