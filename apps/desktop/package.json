@@ -1,0 +1,10 @@
+{
+  "name": "@open-remote/desktop", "version": "0.1.0", "private": true, "type": "module",
+  "description": "Open Remote Windows remote control desktop",
+  "author": "Open Remote contributors", "license": "GPL-3.0-only",
+  "main": "dist/main.cjs",
+  "scripts": {
+    "dev": "node ../../scripts/desktop-dev.mjs"
+  },
+  "dependencies": {"react": "19.3.1", "react-dom": "19.3.1", "@open-remote/core": "0.1.0"}
+}

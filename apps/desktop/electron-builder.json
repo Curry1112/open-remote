@@ -1,0 +1,17 @@
+{
+  "appId": "org.openremote.desktop",
+  "productName": "Open Remote",
+  "directories": {"app": "apps/desktop", "output": "release"},
+  "files": ["dist/**/*", "package.json"],
+  "extraFiles": [
+    {"from": "LICENSE", "to": "LICENSE.open-remote.txt"},
+    {"from": "THIRD_PARTY_NOTICES.md", "to": "THIRD_PARTY_NOTICES.md"},
+    {"from": "node_modules/react/LICENSE", "to": "licenses/react.txt"},
+    {"from": "node_modules/react-dom/LICENSE", "to": "licenses/react-dom.txt"},
+    {"from": "node_modules/scheduler/LICENSE", "to": "licenses/scheduler.txt"}
+  ],
+  "asar": true,
+  "win": {"target": [{"target": "nsis", "arch": ["x64"]}], "signExecutable": false},
+  "nsis": {"oneClick": false, "perMachine": false, "allowToChangeInstallationDirectory": true, "createDesktopShortcut": true, "deleteAppDataOnUninstall": false},
+  "publish": null
+}

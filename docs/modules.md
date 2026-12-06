@@ -1,0 +1,52 @@
+# 上游模块、版本与整合边界
+
+核对日期：**2026-12-06（Asia/Shanghai）**。这里区分已安装基线、调查时的上游版本和候选模块；“最新版本”不等于已在本项目验证，也不是自动升级指令。仓库自有代码使用 GPL-3.0-only，上游代码、驱动和分发包保持各自许可。
+
+## 默认路线及兼容基线
+
+| 模块 | 核对版本／许可 | 复用方式与边界 | 官方来源 |
+| --- | --- | --- | --- |
+| Apollo | **v0.4.6，现有兼容基线**；GPLv3 | 保留已工作的 Windows 被控端。只做显式启动、设置与配对操作，不自动升级、重启或替换显示驱动。其 SudoVDA 虚拟显示驱动须单独核验许可、签名、安装与卸载，主仓库许可不能代替驱动审查。 | [固定 tag](https://github.com/ClassicOldSong/Apollo/tree/v0.4.6)、[LICENSE](https://github.com/ClassicOldSong/Apollo/blob/v0.4.6/LICENSE) |
+| Moonlight Qt | **v6.2.0**；GPLv3 | 使用原生 `list`、`pair`、`stream` 等 CLI 调度客户端。应用名称由用户配置并以主机实际列表为准，不硬编码 `Desktop`。视频、音频与输入仍由上游原生窗口承担；不宣称已内嵌统一视频界面。 | [固定 tag](https://github.com/moonlight-stream/moonlight-qt/tree/v6.2.0)、[LICENSE](https://github.com/moonlight-stream/moonlight-qt/blob/v6.2.0/LICENSE)、[官方设置指南](https://github.com/moonlight-stream/moonlight-docs/wiki/Setup-Guide) |
+| EasyTier | **v2.6.4**；LGPL-3.0 | 默认优先复用现有网络的虚拟 IP 与核心/CLI，不修改已安装服务。可显式部署本仓库的单租户私有公网中继。Windows 服务安装与生命周期已有 CLI；本产品不需要重写穿透协议。 | [固定 tag](https://github.com/EasyTier/EasyTier/tree/v2.6.4)、[LICENSE](https://github.com/EasyTier/EasyTier/blob/v2.6.4/LICENSE)、[CLI 源码](https://github.com/EasyTier/EasyTier/blob/v2.6.4/easytier/src/easytier-cli.rs) |
+| Tailscale 核心 | **v1.106.4**（调研版本，不自动替换本机版本）；BSD-3-Clause | 可选网络适配器，复用已有 `tailscaled`/`tailscale`。自有界面可调用开源核心和 CLI；官方 Windows/macOS/iOS GUI 包装层及托管控制面闭源，不作为自有开源代码分发。 | [固定 tag](https://github.com/tailscale/tailscale/tree/v1.106.4)、[LICENSE](https://github.com/tailscale/tailscale/blob/v1.106.4/LICENSE)、[官方开源边界](https://tailscale.com/opensource/) |
+
+Apollo v0.4.6 的兼容性不能仅由 Sunshine 当前文档推定。已保存的 Moonlight 配对证书、应用列表和虚拟显示配置都属于现有状态；升级或替换前要备份并在副本/测试设备验证。本项目不自动调用驱动安装器，也不将下载最新 Sunshine 作为修复旧 Apollo 的默认步骤。
+
+## 自托管服务与可选网络模块
+
+| 模块 | 核对版本／许可 | 角色与限制 | 官方来源 |
+| --- | --- | --- | --- |
+| Headscale | **v0.29.8**；BSD-3-Clause | 自托管 Tailscale 控制面，面向单个 tailnet。候选文件为 `deploy/compose.headscale.yaml`；不切换现有客户端。账户注册、公钥交换、地址和网络策略与媒体中继分开。 | [固定 tag](https://github.com/juanfont/headscale/tree/v0.29.8)、[LICENSE](https://github.com/juanfont/headscale/blob/v0.29.8/LICENSE)、[固定配置模板](https://github.com/juanfont/headscale/blob/v0.29.8/config-example.yaml)、[注册文档](https://headscale.net/stable/usage/getting-started/) |
+| DERP / `derper` | 随 Tailscale **v1.106.4** 源码；BSD-3-Clause | 转发端到端加密的数据；不等同于控制面。官方提供源码构建路线，本仓库没有编造一个独立官方 derper 镜像。Headscale 内置 DERP 默认关闭，候选配置仍依赖公共 DERP map；自建需要单独验证访问控制和吞吐。 | [固定源码目录](https://github.com/tailscale/tailscale/tree/v1.106.4/cmd/derper)、[官方自建文档](https://tailscale.com/docs/reference/derp-servers/custom-derp-servers)、[Headscale DERP 文档](https://headscale.net/stable/ref/derp/) |
+| RustDesk OSS server | **1.1.16**；AGPL-3.0 | `hbbs` 是 ID/会合服务，`hbbr` 是 RustDesk 数据中继。只有选择 RustDesk 协议/客户端路线时才适用，不能将其直接接到 Moonlight。OSS 与商业 Pro 功能分开，不在默认部署中运行。 | [固定 tag](https://github.com/rustdesk/rustdesk-server/tree/1.1.16)、[LICENSE](https://github.com/rustdesk/rustdesk-server/blob/1.1.16/LICENSE)、[固定 Compose](https://github.com/rustdesk/rustdesk-server/blob/1.1.16/docker-compose.yml) |
+
+EasyTier 及 Tailscale 连接无公网 IPv4/IPv6 的两端时，先尝试穿透；虚拟 IP、服务在线或连接了公网节点都不能证明已与目标设备直连。硬 NAT、UDP 限制和跨省运营商线路可能迫使中继。公共 DERP 是共享兜底资源，不作为高码率串流保证。自有公网节点的两段路径、带宽和流量成本必须实测。
+
+EasyTier 公网节点默认允许其他虚拟网络借用转发；因此候选转发配置使用 `--private-mode true`，只接受相同网络名和密钥。它不是多租户账户系统。未来若加入互不信任租户，应先做网络隔离与授权设计，不能仅靠应用的分享码隐藏同网其他设备。[官方私有模式/转发说明](https://easytier.cn/en/guide/network/host-public-server.html)
+
+## 调研过但不混入默认链路的引擎
+
+| 模块 | 核对版本／许可 | 不作为当前默认的原因 | 官方来源 |
+| --- | --- | --- | --- |
+| Sunshine | **v2026.914.233613**；GPLv3 | 当前 Windows 支持基线已提高到 **Windows 11**；不能据此将当前 Windows 10/Apollo 主机自动替换成最新版。新 Windows 11 设备可另行验证，既有主机继续保留 Apollo。 | [固定 tag 与平台要求](https://github.com/SunshineStream/Sunshine/tree/v2026.914.233613)、[LICENSE](https://github.com/SunshineStream/Sunshine/blob/v2026.914.233613/LICENSE) |
+| RustDesk 客户端 | **1.5.3**；AGPL-3.0 | 可作为办公远控、文件传输等完整引擎的另一条路线，但采用它意味着独立的客户端/协议整合；不假装当前 Moonlight 链路已获得全部 RustDesk 功能。 | [固定 tag](https://github.com/rustdesk/rustdesk/tree/1.5.3)、[LICENSE](https://github.com/rustdesk/rustdesk/blob/1.5.3/LICENCE) |
+| Selkies | **2.3.0**；项目源码 MPL-2.0，默认发行还含 GPL 依赖 | 面向 Linux 容器/桌面的浏览器串流路线；不能仅引用主源码 MPL 许可证就把含 GPL 组件的默认发行整体宣称为 MPL，也不直接替代现有 Windows 被控端。 | [固定 tag](https://github.com/selkies-project/selkies/tree/2.3.0)、[官方许可说明](https://github.com/selkies-project/selkies/blob/2.3.0/docs/licensing.md) |
+| Wolf | **v2026.12**；MIT | Linux、容器化应用/游戏串流候选，具有服务端 API；不是现有 Windows Apollo 的直接替换件。 | [固定 tag](https://github.com/games-on-whales/wolf/tree/v2026.12)、[API 文档源码](https://github.com/games-on-whales/wolf/blob/v2026.12/docs/modules/dev/pages/api.adoc) |
+
+## 本仓库容器和应用依赖
+
+| 模块 | 固定值／许可 | 核对与用途 |
+| --- | --- | --- |
+| Node.js | `node:24.14.1-bookworm-slim`；Node 本体 MIT，附带组件见其许可文件 | Docker Hub 标签已核实存在；服务使用内置 `node:sqlite`，不引入数据库守护进程。[Node 固定 tag](https://github.com/nodejs/node/tree/v24.14.1)、[许可](https://github.com/nodejs/node/blob/v24.14.1/LICENSE)、[官方镜像](https://hub.docker.com/_/node) |
+| Caddy | `caddy:2.11.9-alpine`；Apache-2.0 | Docker Hub 标签已核实存在；处理管理服务 HTTPS 和反向代理，数据卷保存证书。[固定 tag](https://github.com/caddyserver/caddy/tree/v2.11.9)、[许可](https://github.com/caddyserver/caddy/blob/v2.11.9/LICENSE)、[官方镜像](https://hub.docker.com/_/caddy) |
+| Fastify / `@fastify/rate-limit` | 精确安装版本以 `package-lock.json` 为准；MIT | 管理 API 与速率限制。容器用 `npm ci`，不会在镜像构建时随意解析另一套依赖。[Fastify](https://github.com/fastify/fastify)、[rate-limit](https://github.com/fastify/fastify-rate-limit) |
+
+镜像标签已核实：`easytier/easytier:v2.6.4`、`headscale/headscale:0.29.8`、`rustdesk/rustdesk-server:1.1.16`。EasyTier 标签带 `v`，不能写成不存在的 `2.6.4`。需要进一步不可变固定时，应在实际拉取并审核架构对应镜像后记录 digest，不能凭空填写摘要。[EasyTier 官方容器与 Compose](https://easytier.cn/en/guide/installation.html)、[Headscale 容器来源及维护声明](https://headscale.net/stable/setup/install/container/)
+
+## 发行与验收
+
+- 尽量保留独立上游进程及标准 CLI 边界，按实际使用方式保留 GPL/LGPL/BSD/AGPL/MIT/Apache 声明和相应源码义务；不同组件许可证不会被本仓库的 GPL 声明抹去。
+- 这里不是最终安装包的完整依赖/驱动审计。编解码库、虚拟网卡、虚拟显示驱动、签名和安装器需以实际发行物单独核验。
+- 新上游版本必须通过目标 Windows 版本、GPU 编解码、配对、输入音频、显示切换和撤销访问测试，再修改默认版本；不能只以服务构建成功替代设备验收。
+- 版本来源、镜像标签和配置字段为只读核查；未据此自动升级现有 Apollo、EasyTier 或 Tailscale，未执行公网部署或保证跨省延迟。

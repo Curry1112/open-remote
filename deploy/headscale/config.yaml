@@ -1,0 +1,32 @@
+# HEADSCALE_SERVER_URL in Compose overrides this deliberately unusable example.
+server_url: https://headscale.invalid:8443
+listen_addr: 0.0.0.0:8443
+metrics_listen_addr: ""
+grpc_listen_addr: 127.0.0.1:50443
+
+noise:
+  private_key_path: /var/lib/headscale/noise_private.key
+
+prefixes:
+  v4: 100.64.0.0/10
+  v6: fd7a:115c:a1e0::/48
+
+database:
+  type: sqlite
+  sqlite:
+    path: /var/lib/headscale/db.sqlite
+
+dns:
+  magic_dns: false
+  override_local_dns: false
+
+derp:
+  server:
+    enabled: false
+  urls:
+    - https://controlplane.tailscale.com/derpmap/default
+  auto_update_enabled: true
+  update_frequency: 3h
+
+tls_cert_path: /etc/headscale/tls/fullchain.pem
+tls_key_path: /etc/headscale/tls/privkey.pem

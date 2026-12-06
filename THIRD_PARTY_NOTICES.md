@@ -1,18 +1,58 @@
 # 上游许可与来源说明
 
-核查日期：2026-12-06。本仓库目前只包含项目文档与许可文件，未包含第三方源码、二进制或驱动。此文件用于记录计划采用的上游，不代表已完成发行依赖审计。
+核查日期：2026-12-06。本仓库已有 TypeScript、Electron/React 桌面和 Node.js 管理服务；本机已生成开发用 Windows 安装包。以下按实际 npm 锁文件、打包边界和外部调用区分第三方组件，**不是完整的传递依赖清单、驱动审计或最终发行许可包**。
 
-| 项目 | 计划用途 | 主许可证 | 官方来源 |
+本项目自有代码采用根目录 [LICENSE](LICENSE) 的 GPL-3.0-only。依赖和独立上游保留各自许可证；本项目的许可声明不改变其版权、商标或附加组件条款。
+
+## 当前应用与构建依赖
+
+下列版本来自 `package-lock.json`。桌面运行时已随开发安装包分发；管理服务依赖由服务环境安装。构建/测试工具不因列在本表就被视为安装包运行功能。
+
+| 组件 | 锁定版本 | 主许可证 | 当前用途与来源 |
 | --- | --- | --- | --- |
-| Sunshine | 被控端串流主机 | GPLv3 | [源码与 LICENSE](https://github.com/SunshineStream/Sunshine) |
-| Moonlight PC | 控制端串流客户端 | GPLv3 | [源码与 LICENSE](https://github.com/moonlight-stream/moonlight-qt) |
-| Tailscale 开源核心 | `tailscaled` / `tailscale` CLI | BSD-3-Clause | [源码](https://github.com/tailscale/tailscale)、[开源边界](https://tailscale.com/opensource/) |
-| Headscale | 自托管控制面 | BSD-3-Clause | [源码与 LICENSE](https://github.com/juanfont/headscale) |
+| Electron | 45.6.1 | MIT；Chromium、Node.js 及附带库另有声明 | 桌面运行时。[许可](https://github.com/electron/electron/blob/v45.6.1/LICENSE)；本机 `win-unpacked` 中存在 `LICENSE.electron.txt` 与 `LICENSES.chromium.html`，应随实际发行保留。 |
+| React / React DOM | 19.3.1 | MIT | 界面代码会打入桌面资源。[React 许可](https://github.com/facebook/react/blob/v19.3.1/LICENSE)；实际版权与许可文本位于安装依赖的 `LICENSE` 文件。 |
+| Scheduler | 0.28.0 | MIT | React DOM 的调度依赖，随界面进入桌面资源；保留其安装包内 `LICENSE`。 |
+| Fastify | 5.12.8 | MIT | 管理 API。[来源](https://github.com/fastify/fastify/tree/v5.12.8)；精确安装与传递依赖见锁文件。 |
+| `@fastify/rate-limit` | 11.3.0 | MIT | 认证、分享领取和会话申请限流。[来源](https://github.com/fastify/fastify-rate-limit/tree/v11.3.0)。 |
+| Vite / esbuild | 8.4.1 / 0.28.2 | MIT | 界面和主进程构建。[Vite](https://github.com/vitejs/vite)、[esbuild](https://github.com/evanw/esbuild)。 |
+| TypeScript | 7.0.2 | Apache-2.0 | 静态类型检查。[来源](https://github.com/microsoft/TypeScript)。 |
+| electron-builder | 26.18.0 | MIT | Windows NSIS 打包工具及其辅助组件。[来源](https://github.com/electron-userland/electron-builder)。 |
+| Playwright | 1.65.2 | Apache-2.0 | 开发测试工具。[来源](https://github.com/microsoft/playwright)。 |
+
+上述 npm 直接依赖以外仍有传递依赖、平台二进制和打包辅助程序；不能将表中主许可证当成整个安装包的单一许可证。锁文件中的版本与 `node_modules` 内各包的完整版权、LICENSE/NOTICE 是补齐发行声明的依据。开发依赖也应按实际是否进入产物核查，不能仅看 `devDependency` 标签。
+
+## 用户另行安装的媒体和网络组件
+
+当前 Windows 安装包不捆绑下列媒体引擎、网络核心或虚拟驱动，不自动下载、升级、改动上游代码或切换已有网络账户。桌面只调用用户已安装的 CLI、读取状态或打开本机主机设置。固定版本是兼容基线/调研记录，不表示这些版本已完成本产品双端实测。
+
+| 项目 | 记录版本与用途 | 主许可证 | 官方来源 |
+| --- | --- | --- | --- |
+| Apollo | 0.4.6；保留已有被控端 | GPLv3 | [固定源码](https://github.com/ClassicOldSong/Apollo/tree/v0.4.6)、[LICENSE](https://github.com/ClassicOldSong/Apollo/blob/v0.4.6/LICENSE) |
+| Moonlight Qt | 6.2.0；控制端原生客户端 | GPLv3 | [固定源码](https://github.com/moonlight-stream/moonlight-qt/tree/v6.2.0)、[LICENSE](https://github.com/moonlight-stream/moonlight-qt/blob/v6.2.0/LICENSE) |
+| EasyTier | 2.6.4；复用已有网络，或显式选择私有中继 | LGPL-3.0 | [固定源码](https://github.com/EasyTier/EasyTier/tree/v2.6.4)、[LICENSE](https://github.com/EasyTier/EasyTier/blob/v2.6.4/LICENSE) |
+| Tailscale 开源核心 | 1.106.4；可选 `tailscaled` / `tailscale` 适配 | BSD-3-Clause | [固定源码与 LICENSE](https://github.com/tailscale/tailscale/blob/v1.106.4/LICENSE)、[开源边界](https://tailscale.com/opensource/) |
+| Sunshine | 可选 Apollo 替代主机；不自动替换现有版本 | GPLv3 | [源码与 LICENSE](https://github.com/SunshineStream/Sunshine) |
+
+Apollo 的 SudoVDA、虚拟网卡、编解码库和其他驱动必须分别核对其实际发行许可证、签名与安装/卸载要求。某个上游主仓库的许可证不能覆盖其所有驱动与依赖。
+
+## 部署配置引用的镜像
+
+镜像由部署者另行拉取；它们不包含在 Windows 安装包中。基础发行版、插件与各镜像内传递依赖也保持其独立许可。
+
+| 镜像/组件 | 角色 | 主许可证与官方来源 |
+| --- | --- | --- |
+| `node:24.14.1-bookworm-slim` | 管理服务构建与运行基础 | Node.js 本体 MIT，附带组件另见[完整 LICENSE](https://github.com/nodejs/node/blob/v24.14.1/LICENSE)。 |
+| `caddy:2.11.9-alpine` | HTTPS 反向代理 | Apache-2.0；[LICENSE](https://github.com/caddyserver/caddy/blob/v2.11.9/LICENSE)。 |
+| `easytier/easytier:v2.6.4` | 可选单租户私有中继 | LGPL-3.0；来源同上表 EasyTier。 |
+| `headscale/headscale:0.29.8` | 可选 Tailscale 自托管控制面 | BSD-3-Clause；[固定源码与 LICENSE](https://github.com/juanfont/headscale/blob/v0.29.8/LICENSE)。 |
 
 上游商标、名称和图标不因代码许可而自动获得品牌授权。本项目使用自己的名称与界面素材。
 
-分发 GPL 组件或其修改版时，应按实际使用方式履行相应源码与许可义务。BSD 组件需要保留其版权声明、许可条件和免责声明。独立进程调用不应被解释为自动免除分发义务。
+## 分发边界与待完成事项
 
-Tailscale 官方 Windows/macOS/iOS GUI 包装层及官方托管控制面不是本项目计划复用的开源组件。采用自有界面和 Headscale 不代表所有网络均可直连。
+分发 GPL/LGPL 组件或其修改版时，需按实际使用和分发方式履行相应源码、许可及其他适用义务。MIT、BSD、Apache 等组件的版权、许可、免责声明与适用 NOTICE 也需保留。独立进程调用、使用容器或未修改源码不等于自动免除分发义务。
 
-开始实现与打包时，需要记录实际使用版本、修改情况、完整依赖及驱动许可，并补充对应声明和源码获取方式。
+Tailscale 官方 Windows/macOS/iOS GUI 包装层及官方托管控制面不属于其开源核心，本项目不将其作为自有开源代码打包。Headscale 是可选控制面，不表示本项目拥有 Tailscale 商标授权或所有网络都可直连。
+
+当前打包配置包含根目录许可 `LICENSE.open-remote.txt`、本文件和 `licenses/` 下的 React、React DOM、Scheduler 许可；Electron/Chromium 的声明由运行时发行附带。公开发行前仍须核对最终产物实际保留这些材料，并检查完整版权、许可证/NOTICE、对应版本源码获取方式及构建所需材料，单独核查驱动和打包辅助程序。此处的版本表与已复制的许可文件不应被宣传为完整法律或发行合规审计。

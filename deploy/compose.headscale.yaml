@@ -1,0 +1,32 @@
+name: open-remote-headscale
+
+services:
+  headscale:
+    image: headscale/headscale:0.29.8
+    profiles: [headscale]
+    restart: unless-stopped
+    command: serve
+    environment:
+      HEADSCALE_SERVER_URL: https://${HEADSCALE_DOMAIN:?Set HEADSCALE_DOMAIN and install its TLS certificate}:8443
+    ports:
+      - "8443:8443/tcp"
+    volumes:
+      - ./headscale/config.yaml:/etc/headscale/config.yaml:ro
+      - ./headscale/tls:/etc/headscale/tls:ro
+      - headscale-data:/var/lib/headscale
+    read_only: true
+    tmpfs:
+      - /var/run/headscale
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "headscale", "health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+
+volumes:
+  headscale-data:

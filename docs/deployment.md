@@ -1,0 +1,128 @@
+# 部署与运行
+
+管理服务、媒体串流和网络中继是三个独立部分。这里的 Compose 部署管理服务及其 HTTPS 入口；媒体仍由两端已有 Apollo/Sunshine 与 Moonlight 运行。默认复用现有 EasyTier/Tailscale，不改变本机组网、DNS、Apollo 或虚拟显示驱动。
+
+本部署范围为单租户或受信任的小规模设备。应用内分享授权不能代替媒体引擎配对和网络 ACL；撤销账户分享后，如需彻底撤销上游访问，仍应在 Apollo/Sunshine 取消配对并限制网络访问。
+
+## 开发机启动管理服务
+
+需要 Node.js 24.14.1 和仓库锁定的 npm 依赖。SQLite 使用 Node 内置 `node:sqlite`，无需另外安装数据库服务器。以下是用户主动执行的命令，不是自动配置步骤。
+
+在仓库根目录的 PowerShell 中：
+
+```powershell
+npm ci
+New-Item -ItemType Directory -Force local | Out-Null
+$env:HOST = '127.0.0.1'
+$env:PORT = '8787'
+$env:DATABASE_PATH = Join-Path $PWD 'local/open-remote.sqlite'
+$env:REGISTRATION_CODE = '<替换为仅自己知道的随机注册码>'
+npm run server
+```
+
+然后检查 `http://127.0.0.1:8787/health`。未设置 `TRUST_PROXY` 时，直连开发默认不信任代理头（`false`）；开发环境应保持该变量未设置。本机开发可用 loopback HTTP；另一台电脑连接管理服务应使用下面的 HTTPS 部署。注册码是服务端的账户注册门槛，不是账户密码，也不是 EasyTier 网络密钥。
+
+## 生产管理服务与 TLS
+
+准备一台受自己管理、两端可以访问的 Linux 服务器，安装 Docker Engine 和 Docker Compose。域名 A 记录指向该服务器，云防火墙及宿主防火墙仅开放这里需要的 TCP 80/443。没有可用 IPv6 时不要留下指向错误主机的 AAAA 记录。
+
+1. 复制 `deploy/.env.example` 为 `deploy/.env`，设置自己的 `DOMAIN` 与随机 `REGISTRATION_CODE`。域名只填主机名，不含协议和路径。可用 `openssl rand -hex 32` 生成一个注册码；不要将实际值放入截图、工单或仓库。
+2. 在仓库根目录检查配置：
+
+   ```bash
+   docker compose --env-file deploy/.env -f deploy/compose.yaml config --quiet
+   ```
+
+   `${VAR:?message}` 会拒绝空注册码或空域名。`config --quiet` 不会创建服务，也不会把展开的秘密打印出来。
+3. 确认 DNS、端口与注册策略后，由部署者明确启动：
+
+   ```bash
+   docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --build
+   docker compose --env-file deploy/.env -f deploy/compose.yaml ps
+   curl --fail https://你的域名/health
+   ```
+
+Caddy 自动申请并续期域名证书，证书与配置分别放在 `caddy-data`、`caddy-config` 卷。Caddy 和管理服务使用专用 `backend` bridge 网络 `172.30.69.0/24`，静态地址分别为 `172.30.69.2` 与 `172.30.69.3`；该 bridge 保留 Caddy 申请和续期证书所需的外网出口。服务端仅信任 `TRUST_PROXY=172.30.69.2` 这一 Caddy 来源的代理头，以区分客户端限流。管理服务仅在容器网络开放 8787，宿主机没有映射该端口；不要另加公网 8787、扩大可信代理范围或直接暴露数据库。
+
+部署前检查 `172.30.69.0/24` 是否与宿主、VPN、局域网或其他 Docker 网络冲突；发生冲突时，必须同时修改 Compose 的 `networks.backend.ipam` 子网、Caddy 与服务端的两个静态 `ipv4_address`，以及服务端 `TRUST_PROXY`，使其仍精确等于新的 Caddy 地址。不要只改其中一项，也不要给其他容器复用 Caddy 地址。
+
+Dockerfile 从仓库根构建上下文执行 `npm ci --ignore-scripts`、`npm run build:server` 和生产依赖裁剪，运行 `apps/server/dist/main.js`。Electron 仅属于桌面构建，服务镜像不下载 Electron 二进制；运行阶段使用非 root 用户，数据库写入 `server-data` 卷的 `/data/open-remote.sqlite`。若改用宿主目录绑定挂载，需事先让容器 UID/GID 1000 能写入该目录。
+
+公开账户服务前应验证注册频率限制、凭据撤销、数据库权限和备份恢复。非空注册码校验只拒绝空值，不能判断用户填入的值是否足够随机。源码、镜像版本或数据库结构升级前先备份；不要直接用浮动 `latest` 替换已固定版本。
+
+## 可选：自有 EasyTier 私有转发节点
+
+家庭两端不需要公网 IPv4/IPv6，但中继服务器必须有两端可达的公网入口。先用现有网络验证直连；不能稳定直连时，再选择公网转发节点并测量主机到服务器、服务器到客户端两段线路。
+
+`compose.relay.yaml` 是显式附加文件，服务还有 `relay` profile。仅部署管理服务时不需要填写 EasyTier 密钥。选择该功能后，在 `deploy/.env` 设置独立的 `EASYTIER_NETWORK_NAME` 和强随机 `EASYTIER_NETWORK_SECRET`：
+
+```bash
+docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.relay.yaml --profile relay config --quiet
+# 下行命令仅在部署者明确决定启用中继时执行。
+docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.relay.yaml --profile relay up -d --build
+```
+
+仅该 profile 需要额外开放 TCP/UDP 11010。镜像固定为 `easytier/easytier:v2.6.4`；只启用这两个监听，不开放 WebSocket、WireGuard 或本地 RPC 端口。RPC 绑定容器内 `127.0.0.1:15888`，没有宿主映射。
+
+此节点使用 `--no-tun`，只提供 EasyTier 通道/转发，不创建宿主虚拟网卡，不配置宿主子网路由，因此未给予 `privileged`、`NET_ADMIN`、`NET_RAW` 或 `/dev/net/tun`。依据是上游的无 TUN 模式和公网节点支持；这与创建虚拟 IP 网卡的普通 EasyTier 容器不同，后者的官方示例使用 TUN、`NET_ADMIN`/`NET_RAW`，并常用 host 网络。本仓库没有把普通节点的额外权限加给中继。
+
+`--private-mode true` 拒绝其他网络名和密钥的节点，避免默认公网共享转发。它是一个**单租户私有网络**；不能把所有互不信任用户放在同一密钥下，再宣称已经实现网络租户隔离。公网节点会消耗上下行带宽和流量，不能用公共免费节点长期承载产品媒体。
+
+两端仅在用户主动选择建立新网络时，用相同网络名/密钥连接 `tcp://中继公网域名:11010` 或 `udp://中继公网域名:11010`。已有 EasyTier 服务应由用户通过它自己的管理方式调整，不要直接再运行一份占用相同 RPC/TUN 的实例。连接后检查 `easytier-cli --output json peer`、`route`，再将对端的 EasyTier 虚拟 IP 填入 Open Remote。不能把“已连接公网节点”当成“对端媒体已直连”。
+
+## 可选：独立 Headscale 控制面
+
+`deploy/compose.headscale.yaml` 和 `deploy/headscale/config.yaml` 固定适配 Headscale 0.29.8，与默认服务分别启动。它是控制面候选，不会自动迁移现有 Tailscale 登录，也不会提高现有线路带宽。
+
+1. 为 `HEADSCALE_DOMAIN` 准备匹配的有效 TLS 证书，保存为 `deploy/headscale/tls/fullchain.pem` 和 `privkey.pem`。私钥不提交仓库，文件权限必须允许容器读取但限制其他用户。该候选使用 Headscale 直接 TLS、TCP 8443；不复用主服务 Caddy，也不自动申请证书。
+2. 在 `.env` 设置域名，云与主机防火墙额外允许 TCP 8443。配置中的 `.invalid` 域名会被必填 `HEADSCALE_SERVER_URL` 环境变量覆盖。DNS override 与 MagicDNS 均关闭，以减少初次接入的 DNS 改动。
+3. 先做纯 Compose 校验：
+
+   ```bash
+   docker compose --env-file deploy/.env -f deploy/compose.headscale.yaml --profile headscale config --quiet
+   ```
+
+4. 部署者明确决定试用并准备好证书后，先运行短生命周期的上游配置检查，再启动：
+
+   ```bash
+   docker compose --env-file deploy/.env -f deploy/compose.headscale.yaml --profile headscale run --rm --no-deps headscale configtest
+   docker compose --env-file deploy/.env -f deploy/compose.headscale.yaml --profile headscale up -d
+   docker compose --env-file deploy/.env -f deploy/compose.headscale.yaml --profile headscale exec headscale headscale users create remote
+   docker compose --env-file deploy/.env -f deploy/compose.headscale.yaml --profile headscale exec headscale headscale users list
+   docker compose --env-file deploy/.env -f deploy/compose.headscale.yaml --profile headscale exec headscale headscale preauthkeys create --user <数字USER_ID>
+   ```
+
+预授权密钥默认有效一小时、仅用一次，当前 `--user` 参数是数字 ID。新的测试客户端由用户主动执行：
+
+```powershell
+tailscale up --login-server https://你的Headscale域名:8443 --authkey <一次性密钥>
+```
+
+**不要在当前已配置的 Tailscale 上自动执行该命令**，它会改变该客户端所连接的控制面。Headscale 的应用账户不是 Open Remote 账户；一个 tailnet 默认互通不能代替产品授权/ACL。
+
+本候选仍使用公共 DERP map，内置 DERP 关闭，所以不是完全独立的中继体系。自建 DERP 需另行设计认证、监听端口和带宽；共享公共 DERP 不作为高码率串流保证。Headscale 官方容器页为社区维护内容，本仓库尚未运行 `headscale configtest`、拉取镜像或验收真实注册。
+
+## 一致性备份与恢复
+
+服务使用 SQLite，**不要在写入期间只复制 `.sqlite` 主文件**，最近事务可能还在 WAL 中。最简单可靠的备份方式是短暂停止管理服务，复制整个 `/data` 后再启动；管理 API 在窗口内不可用，桌面会因同步失败停止其持有的 Moonlight 进程。用户另行启动的媒体进程不由该命令直接停止。以下以 Bash 为例，在仓库根目录运行：
+
+```bash
+backup_dir="backups/$(date -u +%Y%m%dT%H%M%SZ)"
+mkdir -p "$backup_dir"
+docker compose --env-file deploy/.env -f deploy/compose.yaml stop server
+docker compose --env-file deploy/.env -f deploy/compose.yaml cp server:/data/. "$backup_dir/"
+docker compose --env-file deploy/.env -f deploy/compose.yaml start server
+```
+
+确认复制命令成功并验证备份存在；若复制失败，也应重新启动原服务并排查备份目标，不要删除原卷。备份含账户、授权与审计数据，应限制权限并加密离机保存。TLS 证书状态在 Caddy 卷中，私有部署参数在 `.env`，可分别备份并保管；不要把它们一起提交到仓库。
+
+恢复前停止服务，在隔离位置保留当前 `/data` 的副本，再将同一时间点的完整备份恢复到原卷并保持 UID/GID 1000 的写权限。不要混合不同备份的 SQLite、WAL、SHM 文件；恢复后以 `/health`、已有账户登录、设备与授权数据验证，再恢复对外使用。升级需要先在副本上验证数据库兼容性；本仓库没有自动数据库降级步骤。
+
+## 两端连接验收
+
+1. 两端安装桌面入口，填同一 HTTPS 管理服务地址并使用注册码创建各自账户；登记真实设备与其可访问地址，完成分享码/人工批准。
+2. 保留已工作的 Apollo 0.4.6；在设置中选择真实 Moonlight 路径、上游主机地址与应用名称。应用名称可配置，不假设上游一定叫 `Desktop`。首次串流仍需被控端在 Apollo/Sunshine 输入 Moonlight PIN 批准配对。
+3. 先试 1080p60，再逐步提高码率。记录直连/中继状态、丢包、RTT、编码/解码及实际输入到显示表现；不能把 ping 或编码耗时当成端到端交互延迟。
+4. 若使用 Tailscale，检查 `tailscale status` 与 `tailscale ping <自己明确选择的对端>`：短暂 DERP 后变为 `direct` 属正常协商，持续 `relay` 不代表可以承载期望码率。不要向未知 peer 发起测试。
+
+当前提供的是部署文件与验收步骤，不代表已完成公网部署、证书签发、两端注册、驱动安装、跨省串流或长期中继测试。

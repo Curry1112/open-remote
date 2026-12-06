@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24.14.1
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npm audit --omit=dev
+
+  windows-installer:
+    needs: checks
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24.14.1
+          cache: npm
+      - run: npm ci
+      - run: npm run smoke:desktop
+      - run: npm run package:win -- --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - uses: actions/upload-artifact@v6
+        with:
+          name: open-remote-windows-x64
+          path: release/*.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  service-image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: docker build -f deploy/Dockerfile -t open-remote-server:ci .
+      - run: docker run -d --name open-remote-server -p 127.0.0.1:18787:8787 -e REGISTRATION_CODE=ci-only-not-for-deployment open-remote-server:ci
+      - run: curl --retry 10 --retry-connrefused --retry-delay 1 --fail http://127.0.0.1:18787/health
+      - if: always()
+        run: docker rm -f open-remote-server

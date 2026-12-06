@@ -9,3 +9,15 @@
 *.p12
 .DS_Store
 Thumbs.db
+node_modules/
+dist/
+release/
+coverage/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.db
+*.db-shm
+*.db-wal
+playwright-report/
+test-results/

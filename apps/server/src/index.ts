@@ -1,0 +1,384 @@
+import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
+import { isIP } from 'node:net';
+import { DatabaseSync } from 'node:sqlite';
+import { promisify } from 'node:util';
+import Fastify, { type FastifyRequest } from 'fastify';
+import rateLimit from '@fastify/rate-limit';
+
+type Network = 'easytier' | 'tailscale' | 'manual';
+type UserRow = { id: string; username: string; password_hash: string; password_salt: string };
+type DeviceRow = {
+  id: string; name: string; platform: string; address: string; network: Network;
+  owner_id: string; token_hash: string; last_seen: number | null; created_at: number; deleted_at: number | null;
+};
+type SessionRow = {
+  id: string; device_id: string; requester_id: string; requester_name: string; owner_id: string;
+  status: 'pending' | 'approved' | 'rejected' | 'ended'; created_at: number; updated_at: number;
+  device_name: string; address: string; network: Network;
+};
+type Actor = { type: 'user' | 'device' | 'system'; id: string };
+type Params = { id: string };
+type DeviceInput = { name: string; platform: string; address: string; network: Network };
+type DbValue = string | number | null;
+
+const deriveKey = promisify(scrypt);
+const hash = (value: string) => createHash('sha256').update(value).digest('hex');
+const iso = (value: number) => new Date(value).toISOString();
+const userView = (user: UserRow) => ({ id: user.id, username: user.username });
+const userActor = (id: string): Actor => ({ type: 'user', id });
+const LOGIN_TTL = 7 * 24 * 60 * 60 * 1000;
+const HEARTBEAT_TTL = 45_000;
+const PENDING_TTL = 120_000;
+
+class ApiError extends Error {
+  constructor(readonly statusCode: number, message: string) { super(message); }
+}
+
+const idParams = { type: 'object', required: ['id'], properties: { id: { type: 'string', minLength: 1, maxLength: 64 } } };
+const usernameSchema = { type: 'string', minLength: 3, maxLength: 32, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]*$' };
+const passwordSchema = { type: 'string', minLength: 12, maxLength: 128 };
+const deviceProperties = {
+  name: { type: 'string', minLength: 1, maxLength: 100 },
+  platform: { type: 'string', minLength: 1, maxLength: 32, pattern: '^[A-Za-z0-9._-]+$' },
+  address: { type: 'string', minLength: 1, maxLength: 253, pattern: '^[A-Za-z0-9\\[\\]:][A-Za-z0-9.\\[\\]:_-]*$' },
+  network: { type: 'string', enum: ['easytier', 'tailscale', 'manual'] },
+};
+const objectSchema = (properties: Record<string, unknown>, required: string[] = []) => ({ type: 'object', additionalProperties: false, properties, required });
+const sessionSelect = `SELECT s.*, u.username AS requester_name, d.owner_id FROM sessions s
+  JOIN users u ON u.id = s.requester_id JOIN devices d ON d.id = s.device_id`;
+
+function checkedTrustProxy(value: string | string[] | undefined) {
+  if (value === undefined) return false;
+  const entries = typeof value === 'string' ? [value] : value;
+  if (!Array.isArray(entries) || !entries.length || entries.some(entry => {
+    if (typeof entry !== 'string') return true;
+    const [address, prefix, ...rest] = entry.split('/');
+    const version = isIP(address);
+    if (!version || rest.length) return true;
+    return prefix !== undefined && (!/^\d+$/.test(prefix) || Number(prefix) < 1 || Number(prefix) > (version === 4 ? 32 : 128));
+  })) throw new Error('TRUST_PROXY must contain explicit IP addresses or nonzero CIDR ranges');
+  return entries;
+}
+
+export async function createApp(options: { databasePath: string; inviteCode: string; now?: () => number; trustProxy?: string | string[] }) {
+  if (!options.inviteCode) throw new Error('A registration invite code is required');
+  const trustProxy = checkedTrustProxy(options.trustProxy);
+  const now = options.now ?? Date.now;
+  const db = new DatabaseSync(options.databasePath);
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    PRAGMA foreign_keys = ON;
+    PRAGMA busy_timeout = 5000;
+    CREATE TABLE IF NOT EXISTS users (
+      id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL, password_salt TEXT NOT NULL, created_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS auth_tokens (
+      token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id),
+      expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS devices (
+      id TEXT PRIMARY KEY, name TEXT NOT NULL, platform TEXT NOT NULL, address TEXT NOT NULL,
+      network TEXT NOT NULL CHECK(network IN ('easytier','tailscale','manual')),
+      owner_id TEXT NOT NULL REFERENCES users(id), token_hash TEXT NOT NULL UNIQUE,
+      last_seen INTEGER, created_at INTEGER NOT NULL, deleted_at INTEGER
+    );
+    CREATE TABLE IF NOT EXISTS device_access (
+      device_id TEXT NOT NULL REFERENCES devices(id), user_id TEXT NOT NULL REFERENCES users(id),
+      PRIMARY KEY(device_id, user_id)
+    );
+    CREATE TABLE IF NOT EXISTS share_codes (
+      code_hash TEXT PRIMARY KEY, device_id TEXT NOT NULL REFERENCES devices(id), expires_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS sessions (
+      id TEXT PRIMARY KEY, device_id TEXT NOT NULL REFERENCES devices(id),
+      requester_id TEXT NOT NULL REFERENCES users(id),
+      device_name TEXT NOT NULL, address TEXT NOT NULL,
+      network TEXT NOT NULL CHECK(network IN ('easytier','tailscale','manual')),
+      status TEXT NOT NULL CHECK(status IN ('pending','approved','rejected','ended')),
+      created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS audit_events (
+      id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), action TEXT NOT NULL,
+      actor_type TEXT NOT NULL, actor_id TEXT NOT NULL, device_id TEXT, session_id TEXT,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS sessions_pending ON sessions(status, created_at);
+    CREATE INDEX IF NOT EXISTS sessions_requester ON sessions(requester_id);
+    CREATE INDEX IF NOT EXISTS devices_owner ON devices(owner_id);
+    CREATE INDEX IF NOT EXISTS audit_user ON audit_events(user_id, created_at);
+  `);
+
+  const get = <T>(sql: string, ...values: DbValue[]) => db.prepare(sql).get(...values) as T | undefined;
+  const all = <T>(sql: string, ...values: DbValue[]) => db.prepare(sql).all(...values) as T[];
+  const run = (sql: string, ...values: DbValue[]) => { db.prepare(sql).run(...values); };
+  function transaction<T>(fn: () => T): T {
+    db.exec('BEGIN IMMEDIATE');
+    try { const result = fn(); db.exec('COMMIT'); return result; }
+    catch (error) { db.exec('ROLLBACK'); throw error; }
+  }
+  function audit(action: string, actor: Actor, recipients: string[], deviceId: string | null = null, sessionId: string | null = null) {
+    for (const userId of new Set(recipients)) {
+      run('INSERT INTO audit_events VALUES (?, ?, ?, ?, ?, ?, ?, ?)', randomUUID(), userId, action, actor.type, actor.id, deviceId, sessionId, now());
+    }
+  }
+  function deviceView(d: DeviceRow) {
+    return { id: d.id, name: d.name, platform: d.platform, address: d.address, network: d.network,
+      ownerId: d.owner_id, online: d.last_seen !== null && now() - d.last_seen < HEARTBEAT_TTL,
+      lastSeen: d.last_seen === null ? null : iso(d.last_seen), createdAt: iso(d.created_at) };
+  }
+  function sessionView(s: SessionRow) {
+    return { id: s.id, deviceId: s.device_id, requesterId: s.requester_id, requesterName: s.requester_name,
+      status: s.status, createdAt: iso(s.created_at), updatedAt: iso(s.updated_at),
+      deviceName: s.device_name, address: s.address, network: s.network };
+  }
+  function bearer(request: FastifyRequest) {
+    const match = /^Bearer ((?:usr|dev)_[A-Za-z0-9_-]{43})$/i.exec(request.headers.authorization ?? '');
+    if (!match) throw new ApiError(401, 'Authentication required');
+    return match[1];
+  }
+  function findUser(token: string) {
+    return get<UserRow>('SELECT u.* FROM auth_tokens a JOIN users u ON u.id = a.user_id WHERE a.token_hash = ? AND a.expires_at > ?', hash(token), now());
+  }
+  function requireUser(request: FastifyRequest) {
+    const user = findUser(bearer(request));
+    if (!user) throw new ApiError(401, 'Authentication required');
+    return user;
+  }
+  function findDeviceToken(token: string) {
+    return get<DeviceRow>('SELECT * FROM devices WHERE token_hash = ? AND deleted_at IS NULL', hash(token));
+  }
+  function requireDevice(request: FastifyRequest, id: string) {
+    const device = findDeviceToken(bearer(request));
+    if (!device || device.id !== id) throw new ApiError(401, 'Device authentication required');
+    return device;
+  }
+  function ownerDevice(request: FastifyRequest, id: string) {
+    const user = requireUser(request);
+    const device = get<DeviceRow>('SELECT * FROM devices WHERE id = ? AND owner_id = ? AND deleted_at IS NULL', id, user.id);
+    if (!device) throw new ApiError(404, 'Device not found');
+    return { user, device };
+  }
+  function issueToken(userId: string) {
+    const token = `usr_${randomBytes(32).toString('base64url')}`;
+    run('DELETE FROM auth_tokens WHERE expires_at <= ?', now());
+    run('INSERT INTO auth_tokens VALUES (?, ?, ?, ?)', hash(token), userId, now() + LOGIN_TTL, now());
+    return token;
+  }
+  function sessionById(id: string) {
+    const session = get<SessionRow>(`${sessionSelect} WHERE s.id = ?`, id);
+    if (!session) throw new ApiError(404, 'Session not found');
+    return session;
+  }
+  function setSessionStatus(s: SessionRow, status: SessionRow['status'], actor: Actor, action: string) {
+    run('UPDATE sessions SET status = ?, updated_at = ? WHERE id = ?', status, now(), s.id);
+    audit(action, actor, [s.owner_id, s.requester_id], s.device_id, s.id);
+  }
+  function expirePending() {
+    const expired = all<SessionRow>(`${sessionSelect} WHERE s.status = 'pending' AND s.created_at <= ?`, now() - PENDING_TTL);
+    if (expired.length) transaction(() => {
+      for (const session of expired) setSessionStatus(session, 'ended', { type: 'system', id: 'server' }, 'session.expired');
+    });
+  }
+  function sessionActor(request: FastifyRequest, session: SessionRow, allowRequester: boolean): Actor {
+    const token = bearer(request);
+    const user = findUser(token);
+    if (user) {
+      if (user.id === session.owner_id || (allowRequester && user.id === session.requester_id)) return userActor(user.id);
+      throw new ApiError(404, 'Session not found');
+    }
+    const device = findDeviceToken(token);
+    if (!device) throw new ApiError(401, 'Authentication required');
+    if (device.id !== session.device_id) throw new ApiError(404, 'Session not found');
+    return { type: 'device', id: device.id };
+  }
+  function endDeviceSessions(deviceId: string, actor: Actor, sharedOnly: boolean) {
+    const rows = all<SessionRow>(`${sessionSelect} WHERE s.device_id = ? AND s.status IN ('pending','approved')${sharedOnly ? ' AND s.requester_id <> d.owner_id' : ''}`, deviceId);
+    for (const session of rows) setSessionStatus(session, 'ended', actor, 'session.ended');
+  }
+  const fakeSalt = randomBytes(16).toString('hex');
+  const fakeHash = randomBytes(64).toString('hex');
+  async function passwordMatches(password: string, user: UserRow | undefined) {
+    const derived = await deriveKey(password, user?.password_salt ?? fakeSalt, 64) as Buffer;
+    const expected = Buffer.from(user?.password_hash ?? fakeHash, 'hex');
+    return expected.length === derived.length && timingSafeEqual(expected, derived);
+  }
+
+  const app = Fastify({ trustProxy, bodyLimit: 16 * 1024, ajv: { customOptions: { removeAdditional: false, coerceTypes: false } } });
+  app.addHook('onClose', async () => { db.close(); });
+  app.setErrorHandler((error, _request, reply) => {
+    const known = error instanceof ApiError;
+    const status = error instanceof Error && 'statusCode' in error && typeof error.statusCode === 'number' ? error.statusCode : 500;
+    const code = status >= 400 && status < 500 ? status : 500;
+    const message = known ? error.message : code === 400 ? 'Invalid request' : code === 413 ? 'Request body too large' : code === 429 ? 'Too many requests' : code < 500 ? 'Request rejected' : 'Internal server error';
+    reply.code(code).send({ message });
+  });
+  app.setNotFoundHandler((_request, reply) => reply.code(404).send({ message: 'Not found' }));
+  await app.register(rateLimit, { global: false });
+  const authLimit = { rateLimit: { max: 10, timeWindow: '1 minute', groupId: 'authentication' } };
+  app.get('/health', async () => ({ ok: true }));
+
+  app.post<{ Body: { username: string; password: string; inviteCode: string } }>('/v1/auth/register', {
+    config: authLimit, schema: { body: objectSchema({ username: usernameSchema, password: passwordSchema, inviteCode: { type: 'string', minLength: 1, maxLength: 256 } }, ['username', 'password', 'inviteCode']) },
+  }, async (request, reply) => {
+    if (!timingSafeEqual(Buffer.from(hash(request.body.inviteCode), 'hex'), Buffer.from(hash(options.inviteCode), 'hex'))) throw new ApiError(403, 'Invalid registration code');
+    const username = request.body.username.toLowerCase();
+    const salt = randomBytes(16).toString('hex');
+    const derived = await deriveKey(request.body.password, salt, 64) as Buffer;
+    const result = transaction(() => {
+      if (get('SELECT id FROM users WHERE username = ?', username)) throw new ApiError(409, 'Username already exists');
+      const id = randomUUID();
+      run('INSERT INTO users VALUES (?, ?, ?, ?, ?)', id, username, derived.toString('hex'), salt, now());
+      const token = issueToken(id);
+      audit('auth.registered', userActor(id), [id]);
+      return { token, user: { id, username } };
+    });
+    return reply.code(201).send(result);
+  });
+  app.post<{ Body: { username: string; password: string } }>('/v1/auth/login', {
+    config: authLimit, schema: { body: objectSchema({ username: usernameSchema, password: { ...passwordSchema, minLength: 1 } }, ['username', 'password']) },
+  }, async request => {
+    const user = get<UserRow>('SELECT * FROM users WHERE username = ?', request.body.username.toLowerCase());
+    const matches = await passwordMatches(request.body.password, user);
+    if (!user || !matches) throw new ApiError(401, 'Invalid username or password');
+    return transaction(() => {
+      const token = issueToken(user.id); audit('auth.logged_in', userActor(user.id), [user.id]);
+      return { token, user: userView(user) };
+    });
+  });
+  app.post('/v1/auth/logout', async request => {
+    const user = requireUser(request);
+    transaction(() => { run('DELETE FROM auth_tokens WHERE token_hash = ?', hash(bearer(request))); audit('auth.logged_out', userActor(user.id), [user.id]); });
+    return { ok: true };
+  });
+  app.get('/v1/me', async request => ({ user: userView(requireUser(request)) }));
+
+  app.get('/v1/devices', async request => {
+    const user = requireUser(request);
+    const devices = all<DeviceRow>(`SELECT d.* FROM devices d WHERE d.deleted_at IS NULL AND
+      (d.owner_id = ? OR EXISTS(SELECT 1 FROM device_access a WHERE a.device_id = d.id AND a.user_id = ?)) ORDER BY d.created_at, d.rowid`, user.id, user.id);
+    return { devices: devices.map(deviceView) };
+  });
+  app.post<{ Body: DeviceInput }>('/v1/devices', { schema: { body: objectSchema(deviceProperties, ['name', 'platform', 'address', 'network']) } }, async (request, reply) => {
+    const user = requireUser(request); const input = request.body;
+    const name = input.name.trim(); if (!name) throw new ApiError(400, 'Device name is required');
+    const id = randomUUID(); const deviceToken = `dev_${randomBytes(32).toString('base64url')}`;
+    transaction(() => {
+      run('INSERT INTO devices VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL)', id, name, input.platform, input.address, input.network, user.id, hash(deviceToken), now());
+      audit('device.created', userActor(user.id), [user.id], id);
+    });
+    return reply.code(201).send({ device: deviceView(get<DeviceRow>('SELECT * FROM devices WHERE id = ?', id)!), deviceToken });
+  });
+  app.patch<{ Params: Params; Body: Partial<Omit<DeviceInput, 'platform'>> }>('/v1/devices/:id', {
+    schema: { params: idParams, body: { ...objectSchema({ name: deviceProperties.name, address: deviceProperties.address, network: deviceProperties.network }), minProperties: 1 } },
+  }, async request => {
+    const { user, device } = ownerDevice(request, request.params.id); const input = request.body;
+    const name = input.name === undefined ? device.name : input.name.trim();
+    if (!name) throw new ApiError(400, 'Device name is required');
+    transaction(() => {
+      run('UPDATE devices SET name = ?, address = ?, network = ? WHERE id = ?', name, input.address ?? device.address, input.network ?? device.network, device.id);
+      audit('device.updated', userActor(user.id), [user.id], device.id);
+    });
+    return { device: deviceView(get<DeviceRow>('SELECT * FROM devices WHERE id = ?', device.id)!) };
+  });
+  app.delete<{ Params: Params }>('/v1/devices/:id', { schema: { params: idParams } }, async request => {
+    const { user, device } = ownerDevice(request, request.params.id);
+    transaction(() => {
+      const recipients = all<{ user_id: string }>('SELECT user_id FROM device_access WHERE device_id = ?', device.id).map(r => r.user_id);
+      endDeviceSessions(device.id, userActor(user.id), false);
+      run('UPDATE devices SET deleted_at = ? WHERE id = ?', now(), device.id);
+      run('DELETE FROM device_access WHERE device_id = ?', device.id); run('DELETE FROM share_codes WHERE device_id = ?', device.id);
+      audit('device.deleted', userActor(user.id), [user.id, ...recipients], device.id);
+    });
+    return { ok: true };
+  });
+  app.post<{ Params: Params }>('/v1/devices/:id/heartbeat', { schema: { params: idParams } }, async request => {
+    const device = requireDevice(request, request.params.id); expirePending();
+    run('UPDATE devices SET last_seen = ? WHERE id = ?', now(), device.id);
+    return { device: deviceView(get<DeviceRow>('SELECT * FROM devices WHERE id = ?', device.id)!),
+      requests: all<SessionRow>(`${sessionSelect} WHERE s.device_id = ? AND s.status = 'pending' ORDER BY s.created_at`, device.id).map(sessionView) };
+  });
+  app.post<{ Params: Params; Body: { expiresInMinutes?: number } }>('/v1/devices/:id/share', {
+    preValidation: async request => { if (request.body === undefined) request.body = {}; },
+    schema: { params: idParams, body: objectSchema({ expiresInMinutes: { type: 'integer', minimum: 1, maximum: 60 } }) },
+  }, async request => {
+    const { user, device } = ownerDevice(request, request.params.id);
+    const code = randomBytes(12).toString('hex'); const expiresAt = now() + (request.body.expiresInMinutes ?? 10) * 60_000;
+    transaction(() => {
+      run('DELETE FROM share_codes WHERE expires_at <= ?', now());
+      run('INSERT INTO share_codes VALUES (?, ?, ?)', hash(code), device.id, expiresAt);
+      audit('device.shared', userActor(user.id), [user.id], device.id);
+    });
+    return { code, expiresAt: iso(expiresAt) };
+  });
+  app.post<{ Body: { code: string } }>('/v1/devices/claim', {
+    config: { rateLimit: { max: 10, timeWindow: '1 minute' } },
+    schema: { body: objectSchema({ code: { type: 'string', pattern: '^[a-fA-F0-9]{24}$' } }, ['code']) },
+  }, async request => {
+    const user = requireUser(request);
+    return transaction(() => {
+      const codeHash = hash(request.body.code.toLowerCase());
+      const device = get<DeviceRow>(`SELECT d.* FROM share_codes c JOIN devices d ON d.id = c.device_id
+        WHERE c.code_hash = ? AND c.expires_at > ? AND d.deleted_at IS NULL`, codeHash, now());
+      if (!device) throw new ApiError(404, 'Share code is invalid or expired');
+      if (device.owner_id === user.id) throw new ApiError(400, 'You already own this device');
+      run('DELETE FROM share_codes WHERE code_hash = ?', codeHash);
+      run('INSERT OR IGNORE INTO device_access VALUES (?, ?)', device.id, user.id);
+      audit('device.claimed', userActor(user.id), [user.id, device.owner_id], device.id);
+      return { device: deviceView(device) };
+    });
+  });
+  app.delete<{ Params: Params }>('/v1/devices/:id/access', { schema: { params: idParams } }, async request => {
+    const { user, device } = ownerDevice(request, request.params.id);
+    transaction(() => {
+      const recipients = all<{ user_id: string }>('SELECT user_id FROM device_access WHERE device_id = ?', device.id).map(r => r.user_id);
+      endDeviceSessions(device.id, userActor(user.id), true);
+      run('DELETE FROM device_access WHERE device_id = ?', device.id); run('DELETE FROM share_codes WHERE device_id = ?', device.id);
+      audit('device.access_revoked', userActor(user.id), [user.id, ...recipients], device.id);
+    });
+    return { ok: true };
+  });
+
+  app.get('/v1/sessions', async request => {
+    const user = requireUser(request); expirePending();
+    return { sessions: all<SessionRow>(`${sessionSelect} WHERE s.requester_id = ? OR d.owner_id = ? ORDER BY s.created_at DESC, s.rowid DESC`, user.id, user.id).map(sessionView) };
+  });
+  app.post<{ Body: { deviceId: string } }>('/v1/sessions', {
+    config: { rateLimit: { max: 30, timeWindow: '1 minute', keyGenerator: request => requireUser(request).id } },
+    schema: { body: objectSchema({ deviceId: { type: 'string', minLength: 1, maxLength: 64 } }, ['deviceId']) },
+  }, async (request, reply) => {
+    const user = requireUser(request); expirePending();
+    const device = get<DeviceRow>(`SELECT d.* FROM devices d WHERE d.id = ? AND d.deleted_at IS NULL AND
+      (d.owner_id = ? OR EXISTS(SELECT 1 FROM device_access a WHERE a.device_id = d.id AND a.user_id = ?))`, request.body.deviceId, user.id, user.id);
+    if (!device) throw new ApiError(404, 'Device not found');
+    if (!deviceView(device).online) throw new ApiError(409, 'Device is offline');
+    const id = randomUUID();
+    transaction(() => {
+      if (get("SELECT id FROM sessions WHERE device_id = ? AND requester_id = ? AND status IN ('pending','approved')", device.id, user.id)) throw new ApiError(409, 'An active session already exists');
+      run("INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)", id, device.id, user.id, device.name, device.address, device.network, now(), now());
+      audit('session.requested', userActor(user.id), [user.id, device.owner_id], device.id, id);
+    });
+    return reply.code(201).send({ session: sessionView(sessionById(id)) });
+  });
+  app.post<{ Params: Params; Body: { approve: boolean } }>('/v1/sessions/:id/decision', {
+    schema: { params: idParams, body: objectSchema({ approve: { type: 'boolean' } }, ['approve']) },
+  }, async request => {
+    expirePending(); const session = sessionById(request.params.id); const actor = sessionActor(request, session, false);
+    if (session.status !== 'pending') throw new ApiError(409, 'Session is no longer pending');
+    const status = request.body.approve ? 'approved' : 'rejected';
+    transaction(() => setSessionStatus(session, status, actor, `session.${status}`));
+    return { session: sessionView(sessionById(session.id)) };
+  });
+  app.post<{ Params: Params }>('/v1/sessions/:id/end', { schema: { params: idParams } }, async request => {
+    expirePending(); const session = sessionById(request.params.id); const actor = sessionActor(request, session, true);
+    if (session.status === 'pending' || session.status === 'approved') transaction(() => setSessionStatus(session, 'ended', actor, 'session.ended'));
+    return { session: sessionView(sessionById(session.id)) };
+  });
+  app.get('/v1/audit', async request => {
+    const user = requireUser(request);
+    const events = all<{ id: string; action: string; actor_type: string; actor_id: string; device_id: string | null; session_id: string | null; created_at: number }>(
+      'SELECT * FROM audit_events WHERE user_id = ? ORDER BY created_at DESC, rowid DESC', user.id);
+    return { events: events.map(e => ({ id: e.id, action: e.action, actorType: e.actor_type, actorId: e.actor_id, deviceId: e.device_id, sessionId: e.session_id, createdAt: iso(e.created_at) })) };
+  });
+  return app;
+}
