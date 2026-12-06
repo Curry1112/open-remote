@@ -1,8 +1,10 @@
-import {randomInt} from 'node:crypto';
+import {randomInt,randomUUID} from 'node:crypto';
 import {platform} from 'node:os';
+import {basename} from 'node:path';
 import {moonlightArgs,validateAddress,validateConfig} from '@open-remote/core';
-import type {AuditEvent,ClipboardMessage,Device,Diagnostics,LocalConfig,LocalState,Session,User} from '@open-remote/core';
+import type {AuditEvent,ClipboardMessage,Device,Diagnostics,FileTask,FileTransfer,LocalConfig,LocalState,Session,User} from '@open-remote/core';
 import type {StoredState} from '../../../packages/core/src/secure-store.ts';
+import type {FileCredentials,FileEngine} from './file-engine.ts';
 
 interface EngineProcess { terminate():void; onExit(callback:(code:number|null,error?:Error)=>void):void }
 interface Options {
@@ -10,7 +12,9 @@ interface Options {
   inspect(config:LocalConfig):Promise<Diagnostics>;
   execute(file:string,args:string[],timeout?:number):Promise<string>;
   launch(file:string,args:string[]):EngineProcess;
+  files?:Pick<FileEngine,'prepare'|'receive'>;
 }
+type FileJob={localId:string;view:FileTask;abort:AbortController;done:Promise<void>;transfer:FileTransfer|null;published:boolean};
 class ApiFailure extends Error {constructor(readonly status:number,message:string){super(message);}}
 
 export class Controller {
@@ -19,11 +23,15 @@ export class Controller {
   private sessions:Session[]=[];
   private incoming:Session[]=[];
   private clipboard:ClipboardMessage[]=[];
+  private files:FileTransfer[]=[];
+  private filesAvailable=false;
+  private fileJob:FileJob|null=null;
   private diagnostics:Diagnostics={components:[],peers:[],warnings:[]};
   private operation:LocalState['operation']=null;
   private child:EngineProcess|null=null;
   private activeSessionId:string|null=null;
   private lastError:string|null=null;
+  private fileNotice:string|null=null;
   private connected=false;
   private lastHeartbeat=0;
   private refreshing:Promise<void>|null=null;
@@ -37,7 +45,8 @@ export class Controller {
   snapshot():LocalState {
     return structuredClone({config:this.saved.config,user:this.saved.user,deviceId:this.saved.deviceId,
       devices:this.devices,sessions:this.sessions,incoming:this.incoming,clipboard:this.clipboard,diagnostics:this.diagnostics,
-      operation:this.operation,lastError:this.lastError,connected:this.connected});
+      filesAvailable:this.filesAvailable,files:this.files,fileTask:this.fileJob?.view??null,
+      operation:this.operation,lastError:this.lastError??this.fileNotice,connected:this.connected});
   }
   private async api<T>(path:string,method='GET',body?:unknown,device=false,tokenOverride?:string):Promise<T> {
     const token=tokenOverride??(device?this.saved.deviceToken:this.saved.token);
@@ -59,6 +68,7 @@ export class Controller {
     return this.snapshot();
   }
   private async sync(forceHeartbeat:boolean):Promise<void> {
+    const observedFile=this.fileJob?.transfer?.id;
     try {
       if(this.saved.deviceId&&this.saved.deviceToken&&(forceHeartbeat||Date.now()-this.lastHeartbeat>=10_000)) {
         try {
@@ -73,18 +83,30 @@ export class Controller {
           } else throw error;
         }
       }
-      if(!this.saved.token) {this.connected=false;this.clipboard=[];return;}
-      const [{devices},{sessions},userInbox,deviceInbox]=await Promise.all([
+      if(!this.saved.token) {this.connected=false;this.clipboard=[];this.files=[];this.filesAvailable=false;this.abortFile();return;}
+      const [{devices},{sessions},userInbox,deviceInbox,userFiles,deviceFiles]=await Promise.all([
         this.api<{devices:Device[]}>('/devices'),this.api<{sessions:Session[]}>('/sessions'),
         this.api<{messages:ClipboardMessage[]}>('/clipboard'),
         this.saved.deviceId&&this.saved.deviceToken?this.api<{messages:ClipboardMessage[]}>('/clipboard','GET',undefined,true):Promise.resolve({messages:[]}),
+        this.api<{available:boolean;transfers:FileTransfer[]}>('/files'),
+        this.saved.deviceId&&this.saved.deviceToken?this.api<{available:boolean;transfers:FileTransfer[]}>('/files','GET',undefined,true):Promise.resolve({available:false,transfers:[]}),
       ]);
       this.devices=devices;this.sessions=sessions;this.connected=true;this.lastError=null;
       this.clipboard=[...userInbox.messages,...deviceInbox.messages];
+      this.files=[...userFiles.transfers,...deviceFiles.transfers];
+      this.filesAvailable=userFiles.available&&!!this.options.files;
+      const job=this.fileJob;
+      if(job) {
+        const session=sessions.find(s=>s.id===job.view.sessionId&&s.status==='approved');
+        const transfer=this.files.find(f=>f.id===job.transfer?.id&&f.direction===job.view.direction);
+        if(!session||!devices.some(d=>d.id===session.deviceId&&d.online)||
+          (observedFile&&observedFile===job.transfer?.id&&(!transfer||!['offered','transferring'].includes(transfer.status))))this.abortFile();
+      }
       if(this.activeSessionId&&!sessions.some(s=>s.id===this.activeSessionId&&s.status==='approved'&&devices.some(d=>d.id===s.deviceId&&d.online)))this.terminate();
     } catch(error) {
       this.connected=false;
       this.clipboard=[];
+      this.files=[];this.filesAvailable=false;this.abortFile();
       this.lastError=error instanceof Error?error.message:'服务同步失败';
       this.terminate();
       if(error instanceof ApiFailure&&error.status===401) {
@@ -131,11 +153,11 @@ export class Controller {
     return this.refresh(true);
   }
   async logout():Promise<LocalState> {
-    await this.stop();
+    await this.shutdown();
     if(this.saved.token) {
       try {await this.api('/auth/logout','POST',{});} catch {this.lastError='已清除本机登录；服务不可达，服务器令牌将按到期时间失效。';}
     }
-    this.saved.user=null;this.saved.token=null;this.devices=[];this.sessions=[];this.clipboard=[];this.connected=false;
+    this.saved.user=null;this.saved.token=null;this.devices=[];this.sessions=[];this.clipboard=[];this.files=[];this.filesAvailable=false;this.fileNotice=null;this.connected=false;
     await this.options.store.save(this.saved);
     return this.snapshot();
   }
@@ -215,6 +237,7 @@ export class Controller {
   }
   async stop():Promise<LocalState> {
     const active=this.activeSessionId;this.terminate();
+    if(active&&this.fileJob?.view.sessionId===active)this.abortFile();
     if(active)try {await this.api(`/sessions/${encodeURIComponent(active)}/end`,'POST',{});} catch {this.lastError='本机串流已结束，服务器会话状态尚未同步。';}
     return this.snapshot();
   }
@@ -244,6 +267,97 @@ export class Controller {
     await this.api(`/clipboard/${encodeURIComponent(id)}`,'DELETE',undefined,message.from==='requester');
     this.clipboard=this.clipboard.filter(item=>item.id!==id);
     return this.refresh();
+  }
+  private fileSession(id:string):Session {
+    const session=this.sessions.find(item=>item.id===id&&item.status==='approved');
+    if(!this.connected||!this.saved.user||!session)throw new Error('请先登录并等待会话批准。');
+    if(!this.devices.some(device=>device.id===session.deviceId&&device.online))throw new Error('被控设备离线');
+    if(session.deviceId!==this.saved.deviceId&&session.requesterId!==this.saved.user.id)throw new Error('仅允许本机会话参与方传输文件。');
+    return session;
+  }
+  private fileEntry(id:string,direction?:FileTransfer['direction']):FileTransfer {
+    const entry=this.files.find(item=>item.id===id&&(!direction||item.direction===direction));
+    if(!entry)throw new Error('文件任务已失效或不属于本机。');
+    this.fileSession(entry.sessionId);
+    return entry;
+  }
+  private fileApi<T>(transfer:FileTransfer,action:string):Promise<T> {
+    const device=(transfer.direction==='send')===(transfer.from==='host');
+    return this.api<T>(`/files/${encodeURIComponent(transfer.id)}/${action}`,'POST',{},device);
+  }
+  private abortFile():void {this.fileJob?.abort.abort();}
+  private beginFile(view:FileTask,work:(job:FileJob)=>Promise<void>):LocalState {
+    if(!this.options.files||!this.filesAvailable)throw new Error('文件服务未启用或传输组件不可用。');
+    if(this.fileJob)throw new Error('请先完成或取消当前文件传输。');
+    this.fileNotice=null;
+    const job:FileJob={localId:view.id,view,abort:new AbortController(),done:Promise.resolve(),transfer:null,published:false};
+    this.fileJob=job;
+    job.done=Promise.resolve().then(()=>work(job)).catch(async()=>{
+      if(job.published) {this.fileNotice='文件已保存到所选目录，但完成状态尚未同步。';return;}
+      if(!job.abort.signal.aborted)this.lastError='文件传输未完成：请检查中继、文件校验及目标目录；已有同名文件不会被覆盖。';
+      if(job.transfer)await this.fileApi(job.transfer,job.abort.signal.aborted?'cancel':'fail').catch(()=>{});
+    }).finally(()=>{if(this.fileJob===job)this.fileJob=null;});
+    return this.snapshot();
+  }
+  async sendFile(sessionId:string,source:string):Promise<LocalState> {
+    await this.refresh();
+    const session=this.fileSession(sessionId);
+    return this.beginFile({id:randomUUID(),sessionId,name:basename(source),direction:'send',phase:'preparing'},async job=>{
+      const prepared=await this.options.files!.prepare(source,job.abort.signal);
+      try {
+        await this.refresh();this.fileSession(sessionId);job.abort.signal.throwIfAborted();
+        const result=await this.api<{transfer:FileTransfer}>(`/sessions/${encodeURIComponent(sessionId)}/files`,'POST',
+          {name:prepared.name,size:prepared.size,sha256:prepared.sha256},session.deviceId===this.saved.deviceId);
+        job.transfer=result.transfer;job.view.id=result.transfer.id;job.view.name=prepared.name;
+        job.abort.signal.throwIfAborted();
+        const credentials=await this.fileApi<FileCredentials>(result.transfer,'start');
+        job.abort.signal.throwIfAborted();job.view.phase='running';
+        await prepared.send(credentials,job.abort.signal);
+      } finally {await prepared.dispose();}
+    });
+  }
+  async receiveFile(id:string,directory:string):Promise<LocalState> {
+    await this.refresh();
+    const transfer=this.fileEntry(id,'receive');
+    if(transfer.status!=='offered')throw new Error('文件任务已失效，不能再次接收。');
+    return this.beginFile({id,sessionId:transfer.sessionId,name:transfer.name,direction:'receive',phase:'running'},async job=>{
+      job.transfer=transfer;
+      const credentials=await this.fileApi<FileCredentials>(transfer,'accept');
+      job.abort.signal.throwIfAborted();
+      await this.options.files!.receive(directory,transfer,credentials,job.abort.signal,async()=>{
+        job.view.phase='verifying';
+        if(this.refreshing)await this.refreshing;
+        await this.refresh();
+        const current=this.fileEntry(id,'receive');
+        if(current.status!=='transferring')throw new Error('文件会话已失效');
+        job.abort.signal.throwIfAborted();
+      });
+      job.published=true;
+      await this.fileApi(transfer,'finish');
+    });
+  }
+  async declineFile(id:string):Promise<LocalState> {
+    await this.refresh();
+    await this.fileApi(this.fileEntry(id,'receive'),'decline');
+    return this.refresh();
+  }
+  async cancelFile(id:string):Promise<LocalState> {
+    const job=this.fileJob?.view.id===id||this.fileJob?.localId===id?this.fileJob:null;
+    if(job) {
+      job.abort.abort();
+      if(job.transfer)await this.fileApi(job.transfer,'cancel').catch(()=>{});
+      await job.done;
+    } else {
+      await this.refresh();
+      await this.fileApi(this.fileEntry(id),'cancel');
+    }
+    return this.refresh();
+  }
+  async shutdown():Promise<void> {
+    const job=this.fileJob;
+    this.abortFile();
+    if(job)await job.done;
+    await this.stop();
   }
   async diagnose():Promise<LocalState>{this.diagnostics=await this.options.inspect(this.saved.config);return this.snapshot();}
   async audit():Promise<AuditEvent[]>{return (await this.api<{events:AuditEvent[]}>('/audit')).events;}

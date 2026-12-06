@@ -14,14 +14,28 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: engines/transfer/go.mod
+          cache-dependency-path: engines/transfer/go.sum
       - uses: actions/setup-node@v6
         with:
           node-version: 24.14.1
           cache: npm
       - run: npm ci
+      - run: npm run test:engine
       - run: npm test
       - run: npm run typecheck
       - run: npm run build
+      - name: Build file relay image
+        run: docker build -f deploy/Dockerfile.files -t open-remote-files:ci .
+      - name: Transfer through the file relay container
+        run: |
+          export FILE_RELAY_PASSWORD="$(openssl rand -hex 32)"
+          docker run -d --name open-remote-files-ci -p 127.0.0.1:9009:9009 -p 127.0.0.1:9010:9010 -e FILE_RELAY_PASSWORD open-remote-files:ci
+          trap 'docker rm -f open-remote-files-ci' EXIT
+          docker exec open-remote-files-ci test -s /usr/share/doc/open-remote/THIRD_PARTY_LICENSES.txt
+          FILE_RELAY_ADDRESS=127.0.0.1:9009 npx tsx scripts/smoke-files.ts
       - run: npm audit --omit=dev
 
   windows-installer:
@@ -29,12 +43,17 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: engines/transfer/go.mod
+          cache-dependency-path: engines/transfer/go.sum
       - uses: actions/setup-node@v6
         with:
           node-version: 24.14.1
           cache: npm
       - run: npm ci
       - run: npm run smoke:desktop
+      - run: npm run smoke:files
       - run: npm run package:win -- --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'

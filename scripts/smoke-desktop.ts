@@ -3,9 +3,11 @@ import {randomBytes} from 'node:crypto';
 import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import {resolve,join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
-import {_electron as electron} from '@playwright/test';
+import {_electron as electron,expect} from '@playwright/test';
 import electronPath from 'electron';
 import {createApp} from '../apps/server/src/index.ts';
+import {FileEngine} from '../apps/desktop/src/file-engine.ts';
+import {startFileRelay} from './file-test-relay.ts';
 
 if(process.platform!=='win32')throw new Error('This smoke check requires Windows safeStorage.');
 const output=resolve('local',`smoke-${Date.now()}`);
@@ -13,8 +15,10 @@ const userData=join(output,'user-data');
 await mkdir(output,{recursive:true});
 const inviteCode=randomBytes(24).toString('hex');
 const password=randomBytes(24).toString('hex');
+const fileEnginePath=resolve('apps/desktop/engines/open-remote-transfer.exe');
+const fileRelay=await startFileRelay(fileEnginePath);
 let clockOffset=0;
-const server=await createApp({databasePath:':memory:',inviteCode,now:()=>Date.now()+clockOffset});
+const server=await createApp({databasePath:':memory:',inviteCode,now:()=>Date.now()+clockOffset,fileRelay:{address:fileRelay.address,password:fileRelay.password}});
 let holdSave=false;
 let clipboardPolls=0;
 const saveEntered=Promise.withResolvers<void>();
@@ -87,7 +91,7 @@ try {
   const {session}=await request('/sessions','POST',{deviceId:state.deviceId},guest.token);
   await page.getByRole('button',{name:'批准',exact:true}).waitFor({timeout:20_000});
   await page.getByRole('button',{name:'批准',exact:true}).click();
-  await page.waitForFunction(async()=>(await window.openRemote.state()).incoming.length===0);
+  await expect.poll(()=>page.evaluate(async()=>(await window.openRemote.state()).incoming.length)).toBe(0);
   const sessions=await fetch(`${serverUrl}/v1/sessions`,{headers:{Authorization:`Bearer ${guest.token}`}}).then(r=>r.json()) as any;
   assert.equal(sessions.sessions.find((s:any)=>s.id===session.id)?.status,'approved');
   checks.push('real share claim, incoming heartbeat, UI approval reflected by server');
@@ -177,6 +181,81 @@ try {
     assert.equal((await page.evaluate(()=>window.openRemote.state())).connected,true);
     checks.push('holding a native confirmation preserves host heartbeats and avoids queued refresh bursts');
   } finally {await restoreClipboard();}
+  const fileSource=join(output,'file-source'),fileTarget=join(output,'file-target');
+  await mkdir(fileSource);await mkdir(fileTarget);
+  const sendBody=randomBytes(128*1024),receiveBody=randomBytes(256*1024);
+  const sendPath=join(fileSource,'native-send.bin'),receivePath=join(fileSource,'native-receive.bin');
+  await writeFile(sendPath,sendBody);await writeFile(receivePath,receiveBody);
+  const fileEngine=new FileEngine(fileEnginePath);
+  await application.evaluate(({dialog})=>{
+    const saved={open:dialog.showOpenDialog,message:dialog.showMessageBox,paths:[] as (string|null)[],responses:[] as number[]};
+    (globalThis as any).__fileSmoke=saved;
+    dialog.showOpenDialog=(async()=>{
+      const path=saved.paths.shift();if(path===undefined)throw new Error('Unexpected file picker');
+      return {canceled:path===null,filePaths:path===null?[]:[path]};
+    }) as typeof dialog.showOpenDialog;
+    dialog.showMessageBox=(async()=>{
+      const response=saved.responses.shift();if(response===undefined)throw new Error('Unexpected file confirmation');
+      return {response,checkboxChecked:false};
+    }) as typeof dialog.showMessageBox;
+  });
+  try {
+    const sendFile=page.getByRole('button',{name:'选择并发送文件',exact:true});
+    await application.evaluate(()=>{(globalThis as any).__fileSmoke.paths.push(null);});
+    await sendFile.click();await page.waitForFunction(()=>!document.querySelector('.operation-note'));
+    assert.deepEqual((await request('/files','GET',undefined,guest.token)).transfers,[]);
+    await application.evaluate((_electron,path)=>{(globalThis as any).__fileSmoke.paths.push(path);},sendPath);
+    await sendFile.click();
+    let outgoing:any;
+    for(let index=0;index<100&&!outgoing;index++) {
+      outgoing=(await request('/files','GET',undefined,guest.token)).transfers.find((file:any)=>file.name==='native-send.bin');
+      if(!outgoing)await delay(100);
+    }
+    assert.ok(outgoing,'Native send did not create an offer');
+    const receiveCredentials=await request(`/files/${outgoing.id}/accept`,'POST',{},guest.token);
+    await fileEngine.receive(fileTarget,outgoing,receiveCredentials,new AbortController().signal,async()=>{});
+    await request(`/files/${outgoing.id}/finish`,'POST',{},guest.token);
+    await expect.poll(()=>page.evaluate(async()=>(await window.openRemote.state()).fileTask),{timeout:30_000}).toBe(null);
+    assert.deepEqual(await readFile(join(fileTarget,'native-send.bin')),sendBody);
+    checks.push('native source picker cancel creates no task; confirmed selection sends actual binary file through real helper and private relay');
+
+    const prepared=await fileEngine.prepare(receivePath,new AbortController().signal);
+    const sendAbort=new AbortController();
+    let sending:Promise<void>|undefined;
+    try {
+      const {transfer}=await request(`/sessions/${session.id}/files`,'POST',{name:prepared.name,size:prepared.size,sha256:prepared.sha256},guest.token);
+      const credentials=await request(`/files/${transfer.id}/start`,'POST',{},guest.token);
+      sending=prepared.send(credentials,sendAbort.signal);
+      void sending.catch(()=>{});
+      const receiveButton=page.getByRole('button',{name:'接收文件',exact:true});
+      await receiveButton.waitFor({timeout:20_000});
+      await application.evaluate(()=>{(globalThis as any).__fileSmoke.responses.push(0);});
+      await receiveButton.click();await page.waitForFunction(()=>!document.querySelector('.operation-note'));
+      assert.equal((await request('/files','GET',undefined,guest.token)).transfers.find((file:any)=>file.id===transfer.id).status,'offered');
+      await application.evaluate(()=>{const saved=(globalThis as any).__fileSmoke;saved.responses.push(1);saved.paths.push(null);});
+      await receiveButton.click();await page.waitForFunction(()=>!document.querySelector('.operation-note'));
+      assert.equal((await request('/files','GET',undefined,guest.token)).transfers.find((file:any)=>file.id===transfer.id).status,'offered');
+      await application.evaluate((_electron,path)=>{const saved=(globalThis as any).__fileSmoke;saved.responses.push(1);saved.paths.push(path);},fileTarget);
+      await receiveButton.click();
+      await expect.poll(()=>page.evaluate(async()=>{
+        const state=await window.openRemote.state();
+        return !state.fileTask&&state.files.some(file=>file.name==='native-receive.bin'&&file.status==='completed');
+      }),{timeout:30_000}).toBe(true);
+      await sending;
+      assert.deepEqual(await readFile(join(fileTarget,'native-receive.bin')),receiveBody);
+      const snapshot=JSON.stringify(await page.evaluate(()=>window.openRemote.state()));
+      for(const secret of [credentials.secret,fileRelay.password,fileSource,fileTarget])assert.equal(snapshot.includes(secret),false);
+      const persisted=await readFile(join(userData,'state.bin'));
+      assert.equal(await application.evaluate(({safeStorage},{bytes,secrets})=>secrets.some(value=>safeStorage.decryptString(Buffer.from(bytes)).includes(value)),
+        {bytes:Array.from(persisted),secrets:[credentials.secret,fileRelay.password,fileSource,fileTarget]}),false);
+      checks.push('native receive confirmation and directory cancel preserve offer; approval saves verified file without leaking paths or transport credentials into renderer or encrypted state');
+    } finally {sendAbort.abort();await sending?.catch(()=>{});await prepared.dispose();}
+  } finally {
+    await application.evaluate(({dialog})=>{
+      const saved=(globalThis as any).__fileSmoke;if(!saved)return;
+      dialog.showOpenDialog=saved.open;dialog.showMessageBox=saved.message;delete (globalThis as any).__fileSmoke;
+    });
+  }
   const encrypted=await readFile(join(userData,'state.bin'));
   assert.equal(encrypted.includes(Buffer.from(password)),false);
   assert.equal(encrypted.includes(Buffer.from('smoke-host')),false);
@@ -245,4 +324,5 @@ try {
   await restoreClipboard();
   await application?.close();
   await server.close();
+  await fileRelay.close();
 }

@@ -52,6 +52,8 @@ Dockerfile 从仓库根构建上下文执行 `npm ci --ignore-scripts`、`npm ru
 
 ## 可选：自有 EasyTier 私有转发节点
 
+单文件传输另提供独立的 [croc 私有 IPv4 relay 部署](file-transfer.md)。它使用 `compose.files.yaml`、TCP 9009/9010 和独立密码；不修改 EasyTier/Tailscale。仅部署管理服务时文件能力默认关闭。
+
 家庭两端不需要公网 IPv4/IPv6，但中继服务器必须有两端可达的公网入口。先用现有网络验证直连；不能稳定直连时，再选择公网转发节点并测量主机到服务器、服务器到客户端两段线路。
 
 `compose.relay.yaml` 是显式附加文件，服务还有 `relay` profile。仅部署管理服务时不需要填写 EasyTier 密钥。选择该功能后，在 `deploy/.env` 设置独立的 `EASYTIER_NETWORK_NAME` 和强随机 `EASYTIER_NETWORK_SECRET`：

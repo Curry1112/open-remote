@@ -24,6 +24,10 @@
 
 ## 用户另行安装的媒体和网络组件
 
+### 随包文件辅助程序
+
+`open-remote-transfer` 由本仓库 `engines/transfer` 构建，使用 MIT 许可 [croc v11.6.9](https://github.com/schollz/croc/blob/923570223fa77a3780be354bba73c53c928d9347/LICENSE)。Go 模块及精确校验由该目录 `go.mod` / `go.sum` 固定；构建标签 `croc_no_tailcat` 禁用 Tailcat。构建脚本为实际编译的模块复制完整 LICENSE/NOTICE 及 Go 标准库许可到 `resources/engines/THIRD_PARTY_LICENSES.txt`，与辅助程序一起打包。自有辅助程序保持 GPL-3.0-only，上游和依赖保持原许可；对应源码及构建入口随此仓库提供。该材料仍不能代替完整安装包/驱动发行审计。
+
 当前 Windows 安装包不捆绑下列媒体引擎、网络核心或虚拟驱动，不自动下载、升级、改动上游代码或切换已有网络账户。桌面只调用用户已安装的 CLI、读取状态或打开本机主机设置。固定版本是兼容基线/调研记录，不表示这些版本已完成本产品双端实测。
 
 | 项目 | 记录版本与用途 | 主许可证 | 官方来源 |

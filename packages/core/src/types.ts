@@ -36,9 +36,20 @@ export interface ClipboardMessage {
   id: string; sessionId: string; from: 'host' | 'requester'; senderName: string;
   byteLength: number; createdAt: string; expiresAt: string;
 }
+export interface FileTransfer {
+  id: string; sessionId: string; from: 'host' | 'requester'; senderName: string;
+  name: string; size: number; sha256: string; direction: 'send' | 'receive';
+  status: 'offered' | 'transferring' | 'completed' | 'declined' | 'cancelled' | 'failed';
+  createdAt: string; expiresAt: string;
+}
+export interface FileTask {
+  id: string; sessionId: string; name: string; direction: 'send' | 'receive';
+  phase: 'preparing' | 'running' | 'verifying';
+}
 export interface LocalState {
   config: LocalConfig; user: User | null; deviceId: string | null;
   devices: Device[]; sessions: Session[]; incoming: Session[]; clipboard: ClipboardMessage[];
+  filesAvailable: boolean; files: FileTransfer[]; fileTask: FileTask | null;
   diagnostics: Diagnostics; operation: {kind: 'pair' | 'stream'; deviceId: string; pin?: string} | null;
   lastError: string | null; connected: boolean;
 }
@@ -64,6 +75,10 @@ export interface DesktopApi {
   sendClipboard(sessionId: string): Promise<LocalState>;
   receiveClipboard(messageId: string): Promise<LocalState>;
   dismissClipboard(messageId: string): Promise<LocalState>;
+  sendFile(sessionId: string): Promise<LocalState>;
+  receiveFile(transferId: string): Promise<LocalState>;
+  declineFile(transferId: string): Promise<LocalState>;
+  cancelFile(transferId: string): Promise<LocalState>;
   diagnose(): Promise<LocalState>;
   chooseComponent(component: ComponentStatus['id']): Promise<LocalState>;
   openHostSettings(): Promise<void>;

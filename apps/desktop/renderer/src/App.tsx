@@ -11,6 +11,8 @@ const pages: { id: Page; name: string; description: string; path: string }[] = [
 const networkNames: Record<Network, string> = { easytier: 'EasyTier', tailscale: 'Tailscale', manual: '手动地址' };
 const codecNames: Record<StreamProfile['codec'], string> = { auto: '自动选择', h264: 'H.264', hevc: 'HEVC / H.265', av1: 'AV1' };
 const sessionNames = { pending: '等待主机批准', approved: '主机已批准', rejected: '主机已拒绝', ended: '连接已结束' };
+const fileNames = { offered: '等待接收', transferring: '传输与校验中', completed: '已保存', declined: '已拒收', cancelled: '已取消', failed: '未完成' };
+const filePhases = { preparing: '正在准备文件', running: '等待对方或正在传输', verifying: '正在验证并保存' };
 const actionNames: Record<string, string> = {
   login: '登录', register: '注册', logout: '退出登录', enroll: '登记设备', share: '创建设备共享',
   claim: '领取设备共享', revoke: '撤销设备共享', remove: '移除设备', request: '申请连接',
@@ -18,6 +20,8 @@ const actionNames: Record<string, string> = {
   'device.enroll': '登记设备', 'device.share': '创建设备共享', 'device.claim': '领取设备共享',
   'session.request': '申请连接', 'session.approve': '批准连接', 'session.reject': '拒绝连接',
   'clipboard.sent': '发送剪贴板文本', 'clipboard.received': '接收剪贴板文本', 'clipboard.dismissed': '丢弃剪贴板文本',
+  'file.offered': '发送文件邀请', 'file.accepted': '接受文件', 'file.completed': '文件已保存',
+  'file.declined': '拒收文件', 'file.cancelled': '取消文件传输', 'file.failed': '文件传输未完成',
 };
 
 function Icon({ path, size = 20 }: { path: string; size?: number }) {
@@ -57,6 +61,7 @@ export default function App() {
   const [inviteCode, setInviteCode] = useState('');
   const [claimCode, setClaimCode] = useState('');
   const [clipboardTarget, setClipboardTarget] = useState('');
+  const [fileTarget, setFileTarget] = useState('');
   const [share, setShare] = useState<{ deviceId: string; code: string; expiresAt: string } | null>(null);
   const [appLists, setAppLists] = useState<Record<string, string[]>>({});
   const [events, setEvents] = useState<AuditEvent[]>([]);
@@ -167,6 +172,7 @@ export default function App() {
   const missingMoonlight = state?.diagnostics.components.find(component => component.id === 'moonlight')?.installed === false;
   const clipboardTargets = state?.sessions.filter(session => session.status === 'approved' && (session.deviceId === state.deviceId || session.requesterId === state.user?.id) && state.devices.some(device => device.id === session.deviceId && device.online)) ?? [];
   const clipboardSession = clipboardTargets.some(session => session.id === clipboardTarget) ? clipboardTarget : clipboardTargets[0]?.id ?? '';
+  const fileSession = clipboardTargets.some(session => session.id === fileTarget) ? fileTarget : clipboardTargets[0]?.id ?? '';
 
   function removeOwnedDevice(device: Device) {
     const local = device.id === state?.deviceId;
@@ -236,6 +242,12 @@ export default function App() {
               <div className="section-heading"><div><h2 id="clipboard-heading">剪贴板文本 <span className="count">{state.clipboard.length}</span></h2><p>手动确认后收发，最多 16 KiB，2 分钟内有效。文本经控制服务转发，服务运营者有能力读取内容。</p></div></div>
               {clipboardTargets.length ? <div className="clipboard-send"><div className="field grow"><label htmlFor="clipboard-target">剪贴板接收方</label><select id="clipboard-target" value={clipboardSession} disabled={blocked || !serverReady} onChange={event => setClipboardTarget(event.target.value)}>{clipboardTargets.map(session => <option key={session.id} value={session.id}>{session.deviceId === state.deviceId ? session.requesterName : session.deviceName}</option>)}</select></div><button className="button" disabled={blocked || !serverReady} onClick={() => void mutate('发送剪贴板文本', () => api.sendClipboard(clipboardSession))}>发送当前文本</button></div> : <p className="clipboard-empty">暂无可交换文本的在线会话。先申请连接并由主机批准。</p>}
               {state.clipboard.map(message => <div className="clipboard-row" key={message.id}><div className="grow"><strong>{message.senderName}</strong><p>{message.byteLength} 字节 · 有效至 {formatDate(message.expiresAt)}</p></div><button className="button" disabled={blocked || !serverReady} onClick={() => void mutate('接收剪贴板文本', () => api.receiveClipboard(message.id))}>接收文本</button><button className="text-button danger" disabled={blocked || !serverReady} onClick={() => void mutate('丢弃剪贴板文本', () => api.dismissClipboard(message.id))}>丢弃文本</button></div>)}
+            </section>}
+            {state.user && <section className="panel clipboard-panel file-panel" aria-labelledby="file-heading">
+              <div className="section-heading"><div><h2 id="file-heading">文件传输 <span className="count">{state.files.length}</span></h2><p>每次发送一个文件，最多 2 GiB。接收方确认后保存，校验 SHA-256，不覆盖同名文件。传输经私有中继加密；管理服务可获得传输代码。</p></div></div>
+              {!state.filesAvailable ? <p className="clipboard-empty">文件服务未启用。部署者需配置可达的 IPv4 文件中继；详情见项目部署文档。</p> : clipboardTargets.length ? <div className="clipboard-send"><div className="field grow"><label htmlFor="file-target">文件接收方</label><select id="file-target" value={fileSession} disabled={blocked || !serverReady || Boolean(state.fileTask)} onChange={event => setFileTarget(event.target.value)}>{clipboardTargets.map(session => <option key={session.id} value={session.id}>{session.deviceId === state.deviceId ? session.requesterName : session.deviceName}</option>)}</select></div><button className="button" disabled={blocked || !serverReady || Boolean(state.fileTask)} onClick={() => void mutate('选择发送文件', () => api.sendFile(fileSession))}>选择并发送文件</button></div> : <p className="clipboard-empty">暂无可传输文件的在线会话。先申请连接并由主机批准。</p>}
+              {state.fileTask && <div className="file-task" role="status"><span className="spinner" /><div className="grow"><strong>{state.fileTask.name}</strong><p>{filePhases[state.fileTask.phase]} · 可以取消</p></div><button className="button" disabled={blocked} onClick={() => void mutate('取消本机文件传输', () => api.cancelFile(state.fileTask!.id))}>取消当前传输</button></div>}
+              {state.files.map(transfer => <div className="clipboard-row" key={`${transfer.id}-${transfer.direction}`}><div className="grow"><strong>{transfer.name}</strong><p>{transfer.direction === 'send' ? '发出' : `来自 ${transfer.senderName}`} · {transfer.size.toLocaleString()} 字节 · {fileNames[transfer.status]}</p></div>{transfer.status === 'offered' && transfer.direction === 'receive' && <><button className="button" disabled={blocked || !serverReady || Boolean(state.fileTask)} onClick={() => void mutate('接收文件', () => api.receiveFile(transfer.id))}>接收文件</button><button className="text-button danger" disabled={blocked || !serverReady} onClick={() => void mutate('拒收文件', () => api.declineFile(transfer.id))}>拒收</button></>}{['offered', 'transferring'].includes(transfer.status) && state.fileTask?.id !== transfer.id && <button className="text-button danger" disabled={blocked || !serverReady} onClick={() => void mutate('取消文件任务', () => api.cancelFile(transfer.id))}>取消任务</button>}</div>)}
             </section>}
             <div className="utility-grid"><section className="panel"><div className="panel-number">01 / 本机</div><h2>{currentDevice ? '本机已登记' : '将本机作为远程主机'}</h2><p>{currentDevice ? `${currentDevice.name} · ${networkNames[currentDevice.network]}` : '先在设置里填写本机的组网地址，再登记到控制服务。'}</p><div className="inline-actions"><button className="button" disabled={blocked || !serverReady || Boolean(state.deviceId)} onClick={() => void mutate('登记本机', () => api.enroll(), '本机已登记。')}>{state.deviceId ? '本机已登记' : '登记本机'}</button><button className="text-button" disabled={blocked} onClick={() => void execute('打开主机设置', () => api.openHostSettings())}>打开主机设置 ↗</button></div></section><section className="panel"><div className="panel-number">02 / 接收共享</div><h2>通过分享码添加设备</h2><p>分享码只建立设备授权，每次连接仍按审批状态进行。</p><form className="claim-form" onSubmit={event => { event.preventDefault(); if (claimCode.trim()) void execute('添加共享设备', async () => { receive(await api.claim(claimCode.trim())); setClaimCode(''); }); }}><label className="sr-only" htmlFor="claim-code">设备分享码</label><input id="claim-code" value={claimCode} onChange={event => setClaimCode(event.target.value)} placeholder="输入设备分享码" autoComplete="off" required /><button className="button" disabled={blocked || !serverReady || !claimCode.trim()}>添加设备</button></form></section></div>
           </>}

@@ -20,10 +20,12 @@
     "dev": "npm run dev --workspace @open-remote/desktop",
     "server": "npm run dev --workspace @open-remote/server",
     "test": "tsx --test packages/core/test/*.test.ts apps/server/test/*.test.ts apps/desktop/test/*.test.ts",
+    "test:engine": "go -C engines/transfer test -tags croc_no_tailcat ./...",
     "typecheck": "tsc --noEmit",
     "build": "node scripts/build.mjs",
     "build:server": "node scripts/build.mjs --server",
     "smoke:desktop": "npm run build && tsx scripts/smoke-desktop.ts",
+    "smoke:files": "npm run build && tsx scripts/smoke-files.ts",
     "package:win": "npm run build && electron-builder --win nsis --config apps/desktop/electron-builder.json"
   },
   "devDependencies": {

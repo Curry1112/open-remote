@@ -1,0 +1,24 @@
+services:
+  server:
+    environment:
+      FILE_RELAY_ADDRESS: ${FILE_RELAY_ADDRESS:?Set the publicly reachable IPv4:9009 address}
+      FILE_RELAY_PASSWORD: ${FILE_RELAY_PASSWORD:?Set an independent random relay password}
+
+  file-relay:
+    profiles: [files]
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.files
+    restart: unless-stopped
+    init: true
+    environment:
+      FILE_RELAY_HOST: 0.0.0.0
+      FILE_RELAY_PORTS: 9009,9010
+      FILE_RELAY_PASSWORD: ${FILE_RELAY_PASSWORD:?Set an independent random relay password}
+    ports:
+      - "9009:9009/tcp"
+      - "9010:9010/tcp"
+    networks: [backend]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]

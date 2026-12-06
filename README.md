@@ -2,7 +2,7 @@
 
 基于成熟开源组件的 Windows 远程控制与桌面串流整合项目。提供自己的账户、设备、分享授权、连接审批和桌面入口，媒体由已有 Apollo / Sunshine 与 Moonlight 处理，组网复用 EasyTier / Tailscale。
 
-**当前状态（2026-12-06）：管理服务、Electron 界面和 Windows x64 安装包已构建，账户与权限流程已有自动测试，Linux 服务镜像已在 GitHub CI 构建、启动并通过健康检查。尚未完成真实双端串流、干净环境安装/升级/卸载或公网 TLS/中继部署验收，当前产物是开发测试版。**
+**当前状态（2026-12-07）：管理服务、Electron 界面和 Windows x64 安装包已构建，账户与权限流程已有自动测试，双向单文件已通过真实本机 relay 和 Windows Electron 收发验证，Linux 服务镜像已在 GitHub CI 构建、启动并通过健康检查。尚未完成真实双端串流、干净环境安装/升级/卸载或公网 TLS/中继部署验收，当前产物是开发测试版。**
 
 ## 已实现与边界
 
@@ -11,15 +11,16 @@
 | 管理服务 | Fastify + SQLite；邀请码注册、登录/退出、独立用户与设备凭据、心跳、一次性限时分享码、会话申请/批准/拒绝/结束、撤销共享和审计。 |
 | Windows 桌面 | Electron + React；设备、设置、诊断与审计页面；托盘、入站申请通知、登录系统后启动；系统凭据加密存储。 |
 | 剪贴板文本 | 已批准会话内手动双向收发；发送/接收经本机确认，最多 16 KiB、2 分钟有效、一次领取；界面只展示元数据。 |
+| 文件传输 | 复用固定版本 croc 库；已批准会话内双向发送单个文件（最多 2 GiB），接收确认、SHA-256 校验、不覆盖、取消与撤销。需要配置私有 IPv4 文件中继。 |
 | 媒体入口 | 调用已安装 Moonlight 的配对、应用列表和串流命令；分辨率、帧率、码率、编码及应用名称可配置，画面显示在 Moonlight 原生窗口。 |
 | 网络诊断 | 检测已有 Apollo / Sunshine、Moonlight、EasyTier、Tailscale，读取所选组网 CLI 实际返回的对端状态；不自动安装、登录、升级或修改网络。 |
 | 部署与打包 | 提供管理服务 + Caddy、可选 EasyTier 中继和 Headscale 配置；已生成 NSIS 安装包，Compose 配置已静态校验，服务镜像在 CI 通过启动与健康检查，公网部署尚未验收。 |
 
-未实现文件传输、自动剪贴板同步及富文本/图片交换、隐私屏、内嵌视频窗口和 Windows 无人值守后台服务。托盘运行及登录自启要求用户会话存在，不能替代系统服务。当前安装包不包含 Apollo / Sunshine、Moonlight、组网核心或虚拟显示/网卡驱动，也不会自动改变已有 Apollo 0.4.6、EasyTier 或 Tailscale 配置。
+未实现自动剪贴板同步及富文本/图片交换、隐私屏、内嵌视频窗口和 Windows 无人值守后台服务。文件首版不支持文件夹、覆盖、跨重启续传或并发本机任务。托盘运行及登录自启要求用户会话存在，不能替代系统服务。当前安装包包含自有 croc 文件辅助程序，不包含 Apollo / Sunshine、Moonlight、组网核心或虚拟显示/网卡驱动，也不会自动改变已有 Apollo 0.4.6、EasyTier 或 Tailscale 配置。
 
 ## 本机开发
 
-使用 Node.js **24.14.1** 与 npm，先在仓库根目录执行：
+使用 Node.js **24.14.1**、npm 和 Go **1.27.4**。Go 仅在构建文件辅助程序时需要，最终用户不需要安装。先在仓库根目录执行：
 
 ```powershell
 npm ci
@@ -30,11 +31,13 @@ $env:REGISTRATION_CODE = '<设置自己的随机注册码>'
 npm run server
 ```
 
-在另一终端执行 `npm run dev` 启动桌面界面，开发服务固定使用 `127.0.0.1:5173`。管理服务默认地址为 `http://127.0.0.1:8787`，可检查 `/health`。直连开发保持 `TRUST_PROXY` 未设置；远程管理服务地址必须为 HTTPS。
+在另一终端执行 `npm run dev`，自动构建文件辅助程序后启动桌面界面，开发服务固定使用 `127.0.0.1:5173`。管理服务默认地址为 `http://127.0.0.1:8787`，可检查 `/health`。直连开发保持 `TRUST_PROXY` 未设置；远程管理服务地址必须为 HTTPS。
 
 先在设置中保存管理服务、本机名称、组网方式和另一端可到达的本机地址，再注册/登录并登记本机。组件诊断可以选择已经安装的 `.exe`，不会下载安装组件。两端使用同一管理服务，通过分享码授权，控制端申请连接，被控端或设备所有者批准后才可从本程序发起配对和串流。首次 Moonlight 配对仍需在 Apollo / Sunshine 输入 PIN；主机应用名称必须与实际应用列表一致，`Desktop` 只是默认值。
 
 会话批准后，可在设备页选择剪贴板接收方，点击「发送当前文本」并确认；对方点击「接收文本」并确认后，文本替换其本机剪贴板。**文本经管理服务 HTTPS 转发，服务运营者有能力读取内容，不是端到端加密。** 服务只在有界内存中短期保留正文，重启丢失；会话结束或撤销时删除待收文本。接收为一次性操作，系统剪贴板写入失败后需要发送方重新发送。
+
+文件传输启用后，在设备页选择接收方并选择文件；对方逐次确认并选择保存目录。两端只需出站 IPv4 连接；文件中继仍需可达的公网入口。文件经 croc 加密传输，但**管理服务可获得连接代码，因此能读取代码的服务运营者仍在信任范围内**。保存目录需要支持硬链接（如 NTFS），同名文件一律保留并拒绝此次保存。详见[文件传输](docs/file-transfer.md)。
 
 ### 管理服务环境变量
 
@@ -45,6 +48,7 @@ npm run server
 | `DATABASE_PATH` | `data/open-remote.sqlite`，SQLite 数据文件；父目录自动创建。 |
 | `REGISTRATION_CODE` | 未设置时每次进程生成并输出一个临时注册码；生产部署须显式设置随机值。注册码不等于账户密码。 |
 | `TRUST_PROXY` | 未设置时为 `false`；仅接受明确 IP 或非零前缀 CIDR，多个值以逗号分隔。Compose 精确信任其 Caddy 地址，不能设为 `true` 或全网段。 |
+| `FILE_RELAY_ADDRESS` / `FILE_RELAY_PASSWORD` | 可选，必须一起设置。私有文件中继的 `IPv4:端口` 与独立随机密码；未设置时文件功能关闭，不使用公共 croc 中继。 |
 
 公网部署、可信代理、持久化、备份和可选网络模块见[部署文档](docs/deployment.md)。当前数据库结构面向首次开发发布，尚无旧版数据库自动迁移或降级支持。
 
@@ -52,14 +56,16 @@ npm run server
 
 ```powershell
 npm test
+npm run test:engine
 npm run typecheck
 npm run smoke:desktop
+npm run smoke:files
 npm run build:server
 npm run build
 npm run package:win
 ```
 
-`smoke:desktop` 在 Windows 上构建并启动真实 Electron，通过隔离的本机数据目录和临时管理服务检查界面、IPC、账户/设备流程、系统加密及系统剪贴板。剪贴板确认分支使用受控原生弹窗返回值，实际读写系统剪贴板；测试保存 Electron 可枚举并读取的原始格式，结束后条件恢复，如检测到用户新复制的内容则保留该内容。系统未向 Electron 暴露的专有格式无法保证恢复，烟测应在专用测试用户或 CI 中运行。它不会启动真实 Moonlight 串流，结果写入被 Git 忽略的 `local/smoke-*`。`build:server` 生成 `apps/server/dist/main.js`；完整构建还生成 Electron 主进程、preload 和界面资源。Windows 打包输出 `release/Open Remote Setup 0.1.0.exe` 与 `release/win-unpacked/`。当前配置为按用户安装，可选择目录，卸载默认保留应用数据；未配置发布者代码签名或自动更新发布。生成文件不代表已通过干净安装、升级、卸载、驱动兼容或真实串流验收。
+`smoke:desktop` 在 Windows 上构建并启动真实 Electron，通过隔离的本机数据目录和临时管理服务检查界面、IPC、账户/设备流程、系统加密、剪贴板和文件收发。原生弹窗使用受控返回值，剪贴板和文件内容仍实际读写。测试保存 Electron 可枚举并读取的原始剪贴板格式，结束后条件恢复，如检测到用户新复制的内容则保留该内容；未暴露的系统专有格式无法保证恢复，烟测应在专用测试用户或 CI 中运行。`smoke:files` 另用真实辅助程序和独立本机 relay 验证双向文件、空文件、重名、取消和撤销，结果写入忽略的 `local/`。两项均不启动 Moonlight 或改变已有网络。`build:server` 不需要 Go；完整构建另生成文件辅助程序、依赖许可、Electron 主进程/preload 和界面。Windows 打包输出 `release/Open Remote Setup 0.1.0.exe` 与 `release/win-unpacked/`。当前配置为按用户安装，可选择目录，卸载默认保留应用数据；未配置发布者代码签名或自动更新发布。生成文件不代表已通过干净安装、升级、卸载、驱动兼容或真实串流验收。
 
 ## 网络与授权限制
 
@@ -74,6 +80,7 @@ npm run package:win
 - [Gemini 历史证据与当前验证记录](docs/validation.md)
 - [部署与运行](docs/deployment.md)
 - [上游版本与模块边界](docs/modules.md)
+- [文件传输与私有中继](docs/file-transfer.md)
 - [上游许可与来源说明](THIRD_PARTY_NOTICES.md)
 
 ## 许可

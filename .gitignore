@@ -2,6 +2,7 @@
 .env.*
 !.env.example
 /local/
+apps/desktop/engines/
 *.log
 *.pem
 *.key

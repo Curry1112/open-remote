@@ -11,6 +11,7 @@
     {"from": "node_modules/scheduler/LICENSE", "to": "licenses/scheduler.txt"}
   ],
   "asar": true,
+  "extraResources": [{"from": "apps/desktop/engines", "to": "engines"}],
   "win": {"target": [{"target": "nsis", "arch": ["x64"]}], "signExecutable": false},
   "nsis": {"oneClick": false, "perMachine": false, "allowToChangeInstallationDirectory": true, "createDesktopShortcut": true, "deleteAppDataOnUninstall": false},
   "publish": null

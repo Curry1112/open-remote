@@ -7,6 +7,7 @@ import {SecureStore} from '../../../packages/core/src/secure-store.ts';
 import type {ComponentStatus,LocalConfig} from '@open-remote/core';
 import {Controller} from './controller.ts';
 import {inspect,execute,checkExecutable} from './components.ts';
+import {FileEngine} from './file-engine.ts';
 
 if(process.env.OPEN_REMOTE_DATA_DIR&&!app.isPackaged)app.setPath('userData',process.env.OPEN_REMOTE_DATA_DIR);
 app.setName('Open Remote');
@@ -60,7 +61,8 @@ async function start() {
     isEncryptionAvailable:()=>safeStorage.isEncryptionAvailable()&&(process.platform!=='linux'||safeStorage.getSelectedStorageBackend()!=='basic_text'),
     encryptString:value=>safeStorage.encryptString(value),decryptString:value=>safeStorage.decryptString(value),
   });
-  controller=new Controller({store,inspect,execute,launch:(file,args)=>{
+  const fileEngine=new FileEngine(join(app.isPackaged?process.resourcesPath:app.getAppPath(),'engines',`open-remote-transfer${process.platform==='win32'?'.exe':''}`));
+  controller=new Controller({store,inspect,execute,files:fileEngine,launch:(file,args)=>{
     const child=spawn(file,args,{shell:false,windowsHide:true,stdio:'ignore'});
     let exitHandler:((code:number|null,error?:Error)=>void)|null=null;
     child.once('error',error=>exitHandler?.(null,error));
@@ -131,6 +133,32 @@ async function start() {
     return controller.refresh();
   });
   handle('dismissClipboard',value=>controller.dismissClipboard(id(value)));
+  handle('sendFile',async value=>{
+    const sessionId=id(value),state=await controller.refresh();
+    const session=state.sessions.find(item=>item.id===sessionId&&item.status==='approved'&&(item.deviceId===state.deviceId||item.requesterId===state.user?.id));
+    if(!state.connected||!state.user||!session||!state.filesAvailable)throw new Error('请先登录、批准会话并启用文件服务。');
+    if(state.fileTask)throw new Error('请先完成或取消当前文件传输。');
+    const target=session.deviceId===state.deviceId?session.requesterName:session.deviceName;
+    const result=await duringDialog(()=>dialog.showOpenDialog(window!,{title:`选择发送给「${target}」的文件`,buttonLabel:'发送文件',properties:['openFile']}));
+    if(result.canceled)return controller.snapshot();
+    if(result.filePaths.length!==1)throw new Error('每次请选择一个普通文件。');
+    return controller.sendFile(sessionId,result.filePaths[0]);
+  });
+  handle('receiveFile',async value=>{
+    const transferId=id(value),state=await controller.refresh();
+    const transfer=state.files.find(item=>item.id===transferId&&item.direction==='receive'&&item.status==='offered');
+    if(!state.connected||!state.user||!transfer||state.fileTask)throw new Error('文件任务已失效，或当前仍有文件传输。');
+    const confirmation=await duringDialog(()=>dialog.showMessageBox(window!,{type:'question',title:'接收文件',message:`接收「${transfer.senderName}」发送的「${transfer.name}」？`,
+      detail:`文件大小 ${transfer.size.toLocaleString()} 字节。接下来选择保存目录；校验后保存，不覆盖已有同名文件，不自动打开。管理服务可获得传输代码。`,
+      buttons:['取消','选择接收目录'],defaultId:0,cancelId:0,noLink:true}));
+    if(confirmation.response!==1)return controller.snapshot();
+    const result=await duringDialog(()=>dialog.showOpenDialog(window!,{title:'选择文件保存目录',buttonLabel:'接收至此目录',properties:['openDirectory']}));
+    if(result.canceled)return controller.snapshot();
+    if(result.filePaths.length!==1)throw new Error('请选择一个保存目录。');
+    return controller.receiveFile(transferId,result.filePaths[0]);
+  });
+  handle('declineFile',value=>controller.declineFile(id(value)));
+  handle('cancelFile',value=>controller.cancelFile(id(value)));
   handle('diagnose',()=>controller.diagnose());handle('audit',()=>controller.audit());
   handle('chooseComponent',async(value:ComponentStatus['id'])=>{
     if(!['moonlight','sunshine','easytier','tailscale'].includes(value))throw new Error('组件无效');
@@ -163,6 +191,6 @@ async function start() {
     if(quitting&&timer===null)return;
     quitting=true;
     if(timer)clearInterval(timer);timer=null;
-    void busy.then(()=>controller.stop()).finally(()=>{tray?.destroy();cleanupComplete=true;app.quit();});
+    void busy.then(()=>controller.shutdown()).finally(()=>{tray?.destroy();cleanupComplete=true;app.quit();});
   });
 }

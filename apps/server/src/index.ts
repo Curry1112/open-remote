@@ -21,6 +21,12 @@ type ClipboardEntry = {
   id: string; sessionId: string; from: 'host' | 'requester'; senderName: string; byteLength: number;
   createdAt: number; expiresAt: number; recipient: Actor; text: string;
 };
+type FileStatus = 'offered' | 'transferring' | 'completed' | 'declined' | 'cancelled' | 'failed';
+type FileEntry = {
+  id: string; sessionId: string; from: 'host' | 'requester'; senderName: string; name: string; size: number; sha256: string;
+  status: FileStatus; createdAt: number; expiresAt: number; sender: Actor; recipient: Actor; secret?: string; started: boolean;
+};
+type FileRelay = { address: string; password: string };
 type Params = { id: string };
 type DeviceInput = { name: string; platform: string; address: string; network: Network };
 type DbValue = string | number | null;
@@ -36,6 +42,10 @@ const PENDING_TTL = 120_000;
 const CLIPBOARD_TTL = 120_000;
 const CLIPBOARD_BYTES = 16 * 1024;
 const CLIPBOARD_CAPACITY = 512;
+const FILE_OFFER_TTL = 10 * 60_000;
+const FILE_TRANSFER_TTL = 60 * 60_000;
+const FILE_TERMINAL_TTL = 5 * 60_000;
+const FILE_CAPACITY = 128;
 
 class ApiError extends Error {
   constructor(readonly statusCode: number, message: string) { super(message); }
@@ -67,9 +77,31 @@ function checkedTrustProxy(value: string | string[] | undefined) {
   return entries;
 }
 
-export async function createApp(options: { databasePath: string; inviteCode: string; now?: () => number; trustProxy?: string | string[] }) {
+function checkedFileRelay(value: FileRelay | undefined) {
+  if (value === undefined) return undefined;
+  const parts = typeof value?.address === 'string' ? value.address.split(':') : [];
+  const firstOctet = Number(parts[0]?.split('.')[0]);
+  if (parts.length !== 2 || isIP(parts[0]) !== 4 || !/^\d+$/.test(parts[1]) || Number(parts[1]) < 1 || Number(parts[1]) > 65534
+    || parts[0] === '0.0.0.0' || parts[0] === '255.255.255.255' || (firstOctet >= 224 && firstOctet <= 239)
+    || typeof value.password !== 'string' || !value.password || Buffer.byteLength(value.password, 'utf8') > 256
+    || /^\p{White_Space}|\p{White_Space}$|[\0\r\n]/u.test(value.password)) {
+    throw new Error('FILE_RELAY_ADDRESS must be IPv4:port (1..65534); FILE_RELAY_PASSWORD must contain 1..256 UTF-8 bytes without surrounding whitespace, NUL, CR or LF');
+  }
+  return { address: value.address, password: value.password };
+}
+
+function safeFileName(name: string) {
+  const folded = name.toUpperCase().toLowerCase().replace(/^(.+)~[0-9]+$/, '.$1');
+  return name.length > 0 && Buffer.byteLength(name, 'utf8') <= 255 && name.normalize('NFC') === name
+    && !/[^\p{L}\p{M}\p{N}\p{P}\p{S} ]/u.test(name) && !/[<>:"/\\|?*]/.test(name)
+    && !/[. ]$/.test(name) && folded !== '.ssh' && folded !== '.gnupg'
+    && !/^(?:CON|PRN|AUX|NUL|CLOCK\$|CONIN\$|CONOUT\$|COM[1-9¹²³]|LPT[1-9¹²³])$/i.test(name.split('.')[0].trimEnd());
+}
+
+export async function createApp(options: { databasePath: string; inviteCode: string; now?: () => number; trustProxy?: string | string[]; fileRelay?: FileRelay }) {
   if (!options.inviteCode) throw new Error('A registration invite code is required');
   const trustProxy = checkedTrustProxy(options.trustProxy);
+  const fileRelay = checkedFileRelay(options.fileRelay);
   const now = options.now ?? Date.now;
   const db = new DatabaseSync(options.databasePath);
   db.exec(`
@@ -120,6 +152,7 @@ export async function createApp(options: { databasePath: string; inviteCode: str
   const all = <T>(sql: string, ...values: DbValue[]) => db.prepare(sql).all(...values) as T[];
   const run = (sql: string, ...values: DbValue[]) => { db.prepare(sql).run(...values); };
   const clipboard = new Map<string, ClipboardEntry>();
+  const files = new Map<string, FileEntry>();
   function transaction<T>(fn: () => T): T {
     db.exec('BEGIN IMMEDIATE');
     try { const result = fn(); db.exec('COMMIT'); return result; }
@@ -182,6 +215,7 @@ export async function createApp(options: { databasePath: string; inviteCode: str
     run('UPDATE sessions SET status = ?, updated_at = ? WHERE id = ?', status, now(), s.id);
     if (status !== 'approved') {
       for (const message of clipboard.values()) if (message.sessionId === s.id) clipboard.delete(message.id);
+      for (const transfer of files.values()) if (transfer.sessionId === s.id && activeFile(transfer)) setFileStatus(transfer, 'cancelled', actor, s);
     }
     audit(action, actor, [s.owner_id, s.requester_id], s.device_id, s.id);
   }
@@ -242,6 +276,63 @@ export async function createApp(options: { databasePath: string; inviteCode: str
     const actor = clipboardIdentity(request);
     return `${actor.type}:${actor.id}`;
   }
+  function fileIdentity(request: FastifyRequest): Actor {
+    let token: string;
+    try { token = bearer(request); } catch { throw new ApiError(404, 'File transfer not found'); }
+    const user = findUser(token);
+    if (user) return userActor(user.id);
+    const device = findDeviceToken(token);
+    if (!device) throw new ApiError(404, 'File transfer not found');
+    return { type: 'device', id: device.id };
+  }
+  function sameActor(left: Actor, right: Actor) { return left.type === right.type && left.id === right.id; }
+  function activeFile(transfer: FileEntry) { return transfer.status === 'offered' || transfer.status === 'transferring'; }
+  function setFileStatus(transfer: FileEntry, status: FileStatus, actor: Actor, session: SessionRow) {
+    audit(`file.${status}`, actor, [session.owner_id, session.requester_id], session.device_id, session.id);
+    transfer.status = status;
+    if (!activeFile(transfer)) { delete transfer.secret; transfer.expiresAt = now() + FILE_TERMINAL_TTL; }
+  }
+  function expireFiles() {
+    for (const transfer of files.values()) {
+      if (transfer.expiresAt <= now()) { delete transfer.secret; files.delete(transfer.id); continue; }
+      if (!activeFile(transfer)) continue;
+      const session = get<SessionRow>(`${sessionSelect} WHERE s.id = ?`, transfer.sessionId);
+      const device = session && get<DeviceRow>('SELECT * FROM devices WHERE id = ?', session.device_id);
+      if (!session || !device) { delete transfer.secret; files.delete(transfer.id); }
+      else if (session.status !== 'approved' || device.deleted_at !== null || !deviceView(device).online) {
+        setFileStatus(transfer, 'cancelled', { type: 'system', id: 'server' }, session);
+      }
+    }
+  }
+  function fileSession(actor: Actor, id: string) {
+    const session = get<SessionRow>(`${sessionSelect} WHERE s.id = ?`, id);
+    if (!session) throw new ApiError(404, 'File transfer not found');
+    const from: FileEntry['from'] | null = actor.type === 'user' && actor.id === session.requester_id ? 'requester'
+      : actor.type === 'device' && actor.id === session.device_id ? 'host' : null;
+    if (!from) throw new ApiError(404, 'File transfer not found');
+    const device = get<DeviceRow>('SELECT * FROM devices WHERE id = ?', session.device_id)!;
+    if (session.status !== 'approved' || device.deleted_at !== null || !deviceView(device).online) throw new ApiError(409, 'Session is unavailable');
+    if (!fileRelay) throw new ApiError(503, 'File transfers are not configured');
+    return { actor, session, device, from };
+  }
+  function fileAccess(request: FastifyRequest, id: string, role?: 'sender' | 'recipient') {
+    const actor = fileIdentity(request); expireFiles();
+    const transfer = files.get(id);
+    if (!transfer || (role ? !sameActor(actor, transfer[role]) : !sameActor(actor, transfer.sender) && !sameActor(actor, transfer.recipient))) {
+      throw new ApiError(404, 'File transfer not found');
+    }
+    const { session } = fileSession(actor, transfer.sessionId);
+    return { actor, transfer, session };
+  }
+  function fileView(transfer: FileEntry, actor: Actor) {
+    return { id: transfer.id, sessionId: transfer.sessionId, from: transfer.from, senderName: transfer.senderName,
+      name: transfer.name, size: transfer.size, sha256: transfer.sha256, status: transfer.status,
+      createdAt: iso(transfer.createdAt), expiresAt: iso(transfer.expiresAt), direction: sameActor(actor, transfer.sender) ? 'send' : 'receive' };
+  }
+  function fileKey(request: FastifyRequest) {
+    const actor = fileIdentity(request);
+    return `${actor.type}:${actor.id}`;
+  }
   const fakeSalt = randomBytes(16).toString('hex');
   const fakeHash = randomBytes(64).toString('hex');
   async function passwordMatches(password: string, user: UserRow | undefined) {
@@ -251,13 +342,13 @@ export async function createApp(options: { databasePath: string; inviteCode: str
   }
 
   const app = Fastify({ trustProxy, bodyLimit: 16 * 1024, ajv: { customOptions: { removeAdditional: false, coerceTypes: false } } });
-  const clipboardCleanup = setInterval(expireClipboard, 10_000);
+  const clipboardCleanup = setInterval(() => { expireClipboard(); expireFiles(); }, 10_000);
   clipboardCleanup.unref();
-  app.addHook('onClose', async () => { clearInterval(clipboardCleanup); clipboard.clear(); db.close(); });
+  app.addHook('onClose', async () => { clearInterval(clipboardCleanup); clipboard.clear(); files.clear(); db.close(); });
   app.setErrorHandler((error, _request, reply) => {
     const known = error instanceof ApiError;
     const status = error instanceof Error && 'statusCode' in error && typeof error.statusCode === 'number' ? error.statusCode : 500;
-    const code = status >= 400 && status < 500 ? status : 500;
+    const code = (status >= 400 && status < 500) || (known && status === 503) ? status : 500;
     const message = known ? error.message : code === 400 ? 'Invalid request' : code === 413 ? 'Request body too large' : code === 429 ? 'Too many requests' : code < 500 ? 'Request rejected' : 'Internal server error';
     reply.code(code).send({ message });
   });
@@ -265,6 +356,7 @@ export async function createApp(options: { databasePath: string; inviteCode: str
   await app.register(rateLimit, { global: false });
   const authLimit = { rateLimit: { max: 10, timeWindow: '1 minute', groupId: 'authentication' } };
   const clipboardWriteLimit = { rateLimit: { max: 60, timeWindow: '1 minute', groupId: 'clipboard-write', keyGenerator: clipboardKey } };
+  const fileWriteRate = app.rateLimit({ max: 30, timeWindow: '1 minute', keyGenerator: fileKey });
   app.get('/health', async () => ({ ok: true }));
 
   app.post<{ Body: { username: string; password: string; inviteCode: string } }>('/v1/auth/register', {
@@ -342,7 +434,7 @@ export async function createApp(options: { databasePath: string; inviteCode: str
     return { ok: true };
   });
   app.post<{ Params: Params }>('/v1/devices/:id/heartbeat', { schema: { params: idParams } }, async request => {
-    const device = requireDevice(request, request.params.id); expirePending();
+    const device = requireDevice(request, request.params.id); expirePending(); expireFiles();
     run('UPDATE devices SET last_seen = ? WHERE id = ?', now(), device.id);
     return { device: deviceView(get<DeviceRow>('SELECT * FROM devices WHERE id = ?', device.id)!),
       requests: all<SessionRow>(`${sessionSelect} WHERE s.device_id = ? AND s.status = 'pending' ORDER BY s.created_at`, device.id).map(sessionView) };
@@ -472,6 +564,71 @@ export async function createApp(options: { databasePath: string; inviteCode: str
     clipboard.delete(message.id);
     return { ok: true };
   });
+  app.post<{ Params: Params; Body: { name: string; size: number; sha256: string } }>('/v1/sessions/:id/files', {
+    onRequest: [async request => { expireFiles(); fileSession(fileIdentity(request), request.params.id); }, fileWriteRate],
+    schema: { params: idParams, body: objectSchema({ name: { type: 'string', minLength: 1, maxLength: 255 },
+      size: { type: 'integer', minimum: 0, maximum: 2_147_483_648 }, sha256: { type: 'string', pattern: '^[a-f0-9]{64}$' } }, ['name', 'size', 'sha256']) },
+  }, async (request, reply) => {
+    expireFiles();
+    const { actor, session, device, from } = fileSession(fileIdentity(request), request.params.id);
+    const { name, size, sha256 } = request.body;
+    if (!safeFileName(name)) throw new ApiError(400, 'File name is invalid');
+    if ([...files.values()].some(transfer => transfer.sessionId === session.id && transfer.from === from && activeFile(transfer))) {
+      throw new ApiError(409, 'An active file transfer already exists');
+    }
+    if (files.size >= FILE_CAPACITY) throw new ApiError(429, 'File transfer queue is full');
+    const createdAt = now();
+    const transfer: FileEntry = { id: randomUUID(), sessionId: session.id, from,
+      senderName: from === 'requester' ? session.requester_name : device.name, name, size, sha256,
+      status: 'offered', createdAt, expiresAt: createdAt + FILE_OFFER_TTL, sender: actor,
+      recipient: from === 'requester' ? { type: 'device', id: session.device_id } : userActor(session.requester_id),
+      secret: `${randomBytes(2).toString('hex')}-${randomBytes(24).toString('hex')}`, started: false };
+    audit('file.offered', actor, [session.owner_id, session.requester_id], session.device_id, session.id);
+    files.set(transfer.id, transfer);
+    return reply.code(201).send({ transfer: fileView(transfer, actor) });
+  });
+  app.get('/v1/files', {
+    config: { rateLimit: { max: 120, timeWindow: '1 minute', groupId: 'file-poll', keyGenerator: fileKey } },
+    onRequest: async request => { fileIdentity(request); },
+  }, async request => {
+    const actor = fileIdentity(request); expireFiles();
+    return { available: !!fileRelay, transfers: [...files.values()].filter(transfer => sameActor(actor, transfer.sender) || sameActor(actor, transfer.recipient)).map(transfer => fileView(transfer, actor)) };
+  });
+  app.post<{ Params: Params }>('/v1/files/:id/start', {
+    schema: { params: idParams },
+    onRequest: [async request => { fileAccess(request, request.params.id, 'sender'); }, fileWriteRate],
+  }, async request => {
+    const { actor, transfer, session } = fileAccess(request, request.params.id, 'sender');
+    if (!activeFile(transfer) || transfer.started) throw new ApiError(409, 'File transfer has already started or ended');
+    audit('file.started', actor, [session.owner_id, session.requester_id], session.device_id, session.id);
+    transfer.started = true;
+    return { secret: transfer.secret!, relay: fileRelay! };
+  });
+  app.post<{ Params: Params }>('/v1/files/:id/accept', {
+    schema: { params: idParams },
+    onRequest: [async request => { fileAccess(request, request.params.id, 'recipient'); }, fileWriteRate],
+  }, async request => {
+    const { actor, transfer, session } = fileAccess(request, request.params.id, 'recipient');
+    if (transfer.status !== 'offered') throw new ApiError(409, 'File transfer is no longer offered');
+    audit('file.accepted', actor, [session.owner_id, session.requester_id], session.device_id, session.id);
+    transfer.status = 'transferring'; transfer.expiresAt = now() + FILE_TRANSFER_TTL;
+    return { secret: transfer.secret!, relay: fileRelay! };
+  });
+  for (const [action, status, role] of [
+    ['finish', 'completed', 'recipient'], ['decline', 'declined', 'recipient'], ['cancel', 'cancelled', undefined], ['fail', 'failed', undefined],
+  ] as const) {
+    app.post<{ Params: Params }>(`/v1/files/:id/${action}`, {
+      schema: { params: idParams },
+      onRequest: [async request => { fileAccess(request, request.params.id, role); }, fileWriteRate],
+    }, async request => {
+      const { actor, transfer, session } = fileAccess(request, request.params.id, role);
+      if (action === 'finish' ? transfer.status !== 'transferring' : action === 'decline' ? transfer.status !== 'offered' : !activeFile(transfer)) {
+        throw new ApiError(409, 'File transfer state does not permit this action');
+      }
+      setFileStatus(transfer, status, actor, session);
+      return { transfer: fileView(transfer, actor) };
+    });
+  }
   app.get('/v1/audit', async request => {
     const user = requireUser(request);
     const events = all<{ id: string; action: string; actor_type: string; actor_id: string; device_id: string | null; session_id: string | null; created_at: number }>(

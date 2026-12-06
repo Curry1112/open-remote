@@ -5,6 +5,7 @@ import {createServer} from 'vite';
 import electron from 'electron';
 
 process.chdir(fileURLToPath(new URL('..', import.meta.url)));
+await import('./build-file-engine.mjs');
 await build({entryPoints: {main: 'apps/desktop/src/main.ts', preload: 'apps/desktop/src/preload.ts'},
   outdir: 'apps/desktop/dist', outExtension: {'.js': '.cjs'}, bundle: true, platform: 'node',
   format: 'cjs', target: 'node24', external: ['electron'], sourcemap: true});

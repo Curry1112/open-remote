@@ -1,0 +1,21 @@
+FROM node:24.14.1-bookworm-slim AS runtime
+
+FROM golang:1.27.4-bookworm AS build
+COPY --from=runtime /usr/local/bin/node /usr/local/bin/node
+WORKDIR /src
+COPY engines/transfer/go.mod engines/transfer/go.sum ./engines/transfer/
+WORKDIR /src/engines/transfer
+RUN go mod download
+WORKDIR /src
+COPY engines/transfer/ ./engines/transfer/
+COPY scripts/build-file-engine.mjs ./scripts/
+RUN node scripts/build-file-engine.mjs
+
+FROM runtime
+COPY --from=build /src/apps/desktop/engines/open-remote-transfer /usr/local/bin/open-remote-transfer
+COPY --from=build /src/apps/desktop/engines/THIRD_PARTY_LICENSES.txt /usr/share/doc/open-remote/THIRD_PARTY_LICENSES.txt
+COPY LICENSE THIRD_PARTY_NOTICES.md /usr/share/doc/open-remote/
+USER node
+ENV FILE_RELAY_HOST=0.0.0.0 FILE_RELAY_PORTS=9009,9010
+EXPOSE 9009/tcp 9010/tcp
+ENTRYPOINT ["/usr/local/bin/open-remote-transfer", "relay"]

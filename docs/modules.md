@@ -21,6 +21,10 @@ Apollo v0.4.6 提供 `/actions/clipboard?type=text`，但要求配对客户端 T
 
 Tailscale v1.106.4 的 Taildrop 有 `file cp/get`，可访问范围由 tailnet 与文件共享能力决定；EasyTier v2.6.4 不提供通用剪贴板或文件接口。Taildrop 可作为后续 Tailscale 专用适配候选，当前没有把它宣称为两个网络的通用文件传输。[Taildrop CLI 源码](https://github.com/tailscale/tailscale/blob/v1.106.4/cmd/tailscale/cli/file.go)
 
+当前通用文件通路采用 **croc v11.6.9 / MIT**（[固定 commit](https://github.com/schollz/croc/tree/923570223fa77a3780be354bba73c53c928d9347)、[LICENSE](https://github.com/schollz/croc/blob/923570223fa77a3780be354bba73c53c928d9347/LICENSE)）。复用库的 Prompt 校验实际清单，以 `croc_no_tailcat` 构建小型辅助程序，避免重写传输协议与启动另一套组网。管理 API 授权/短期发码、原生选择/确认和 SHA-256/不覆盖发布由本项目补齐。[整合与私有 relay](file-transfer.md)
+
+已比较 magic-wormhole 0.25.0 / MIT、Syncthing 2.1.7 / MPL-2.0 和 Taildrop。magic-wormhole 的官方 Windows 路线需要 Python 及依赖或另一维护者发行，当前 CLI 不支持重启续传；Syncthing 是持续目录同步，会增加索引、设备配对和删除传播语义；Taildrop 只支持同一用户自身无 tag 的 Tailscale 设备，不能覆盖跨账户共享及 EasyTier。它们未被打包或混入当前文件通路。[wormhole 固定源码](https://github.com/magic-wormhole/magic-wormhole/tree/0.25.0)、[Syncthing 固定源码](https://github.com/syncthing/syncthing/tree/v2.1.7)、[Taildrop 限制](https://tailscale.com/kb/1106/taildrop)
+
 ## 自托管服务与可选网络模块
 
 | 模块 | 核对版本／许可 | 角色与限制 | 官方来源 |
