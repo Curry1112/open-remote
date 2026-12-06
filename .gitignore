@@ -1,0 +1,11 @@
+.env
+.env.*
+!.env.example
+/local/
+*.log
+*.pem
+*.key
+*.pfx
+*.p12
+.DS_Store
+Thumbs.db
