@@ -43,6 +43,8 @@ EasyTier 公网节点默认允许其他虚拟网络借用转发；因此候选�
 
 应用自有 Windows 网络核心的前置验证另固定到 `v2.6.4` / `8428a89d2dabc94c97d370ec607c6ca142473626`，以仓库内的 `engines/network/easytier-windows.patch` 删除 TUN 启动中的跨实例 NetworkList 清理、自动防火墙增删与网络 Private 分类。保留自有接口的地址、MTU、动态 DNS 注册及 NetBIOS 设置。Windows 接口枚举和 x86/x64 fake TCP 的 pnet 备用路径也被移除：主接口枚举失败会记录错误并返回空列表，WinDivert 失败直接报错，其他平台的 pnet 不变。独立 CI 从源构建 core/CLI，检查实际 PE 普通及延迟导入不含 Packet/wpcap，并加载同一固定源码中的 Wintun。它不替换用户现有 EasyTier，不包含在安装包或上传为网络二进制 artifact。固定工具、字节摘要、测试边界见[受控核心设计](superpowers/specs/2026-12-07-network-core-design.md)。
 
+受控补丁另增加 `--disable-rpc`，显式跳过本地 API RPC 的创建和监听，默认值为 `false`。补丁现在精确限定五条上游源码/locale 路径；构建运行实际 clap 解析测试，系统检查保留两轮 RPC 并增加无 RPC 的第三轮。该开关不关闭 config-server 出站管理或 Magic DNS RPC，后续 helper 仍须禁止配置服务器、清理 `ET_*` 并固定 `accept_dns=false`。实现和验收范围见[无 RPC 设计](superpowers/specs/2026-12-07-network-no-rpc-design.md)，新代码实际运行结果以[现有 PR 检查及记录](https://github.com/Curry1112/open-remote/pull/1)为准。
+
 Wintun Rust wrapper 的 MIT 许可不适用于预编译 `wintun.dll`。DLL 使用独立的 [Wintun Prebuilt Binaries License](https://git.zx2c4.com/wintun/plain/prebuilt-binaries-license.txt?h=0.14.1)，后续随软件分发须保留相应声明并按其条件使用；本轮未把 EasyTier vendored DLL 与官方 0.14.1 ZIP 内字节作对应核验，不能仅凭 wrapper 版本确认 DLL 版本。Wintun 内部还会处理 orphan 设备，干净 runner 的生命周期检查不等于已验收目标机器上所有既有驱动的共存。
 
 固定源码中另附的 x64 `Packet.dll` 版本资源为 Npcap 1.79，签名者为 Nmap Software LLC；其 [1.79 对应许可](https://github.com/nmap/npcap/blob/a3d510b8f18c465ce6719df2546c71c083cd7149/LICENSE) 明确非开源并限制使用和再分发，不能套用 EasyTier 或原 WinPcap 的宽松许可。[实际诊断运行](https://github.com/Curry1112/open-remote/actions/runs/47692956649) 的 core 仍导入 `packet.dll`，且以 `0xC0000135` 缺少依赖退出；本项目据此移除上述备用路径，不把该 DLL 复制进网络测试目录或安装包。[修复运行](https://github.com/Curry1112/open-remote/actions/runs/47695716428) 已验证两份实际 PE 的普通/延迟导入均无 Packet/wpcap，并通过真实 TUN 生命周期 8 项检查；跨省互通和媒体仍须另测。

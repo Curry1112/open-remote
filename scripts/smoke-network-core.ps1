@@ -211,9 +211,12 @@ try {
     Unchanged $baseline (Snapshot)
     $checks.Add('two stable baselines include both et_ Profile and Unmanaged signature sentinels')
 
-    foreach ($round in 1..2) {
-        $rpcPort = Free-Port
-        Require (@(Get-NetTCPConnection -State Listen | Where-Object LocalPort -EQ $rpcPort).Count -eq 0) 'dedicated RPC port is unused'
+    foreach ($round in 1..3) {
+        $disableRpc = $round -eq 3
+        $rpcPort = if ($disableRpc) { $null } else { Free-Port }
+        if (-not $disableRpc) {
+            Require (@(Get-NetTCPConnection -State Listen | Where-Object LocalPort -EQ $rpcPort).Count -eq 0) 'dedicated RPC port is unused'
+        }
         $configuration = @"
 instance_id = "$instanceId"
 instance_name = "or-ci-host"
@@ -241,23 +244,22 @@ disable_tcp_hole_punching = true
 disable_udp_hole_punching = true
 "@
         $script:stage = 'start owned core with stdin configuration and error output held in memory'
-        $script:core = New-CoreProcess 'easytier-core.exe' @('--config-file', '-', '--rpc-portal', "127.0.0.1:$rpcPort", '--console-log-level', 'error', '--file-log-level', 'off')
+        $coreArguments = @('--config-file', '-', '--console-log-level', 'error', '--file-log-level', 'off')
+        if ($disableRpc) { $coreArguments += '--disable-rpc' }
+        else { $coreArguments += @('--rpc-portal', "127.0.0.1:$rpcPort") }
+        $script:core = New-CoreProcess 'easytier-core.exe' $coreArguments
         $null = $script:core.Start()
         $script:coreOutput = $script:core.StandardOutput.ReadToEndAsync()
         $script:coreError = $script:core.StandardError.ReadToEndAsync()
         $script:core.StandardInput.Write($configuration)
         $script:core.StandardInput.Close()
-        Wait-Condition 'real instance RPC reports the exact instance ID and IPv4' {
+        Wait-Condition 'real TUN adapter has its expected IPv4 and subnet route' {
             if ($script:core.HasExited) {
                 $script:core.WaitForExit()
                 $output = $script:coreOutput.GetAwaiter().GetResult() + $script:coreError.GetAwaiter().GetResult()
                 [Console]::Error.WriteLine((Exit-Diagnostic $script:core.ExitCode $output))
             }
             Require (-not $script:core.HasExited) 'owned core stays running during startup'
-            $node = Read-Node $rpcPort $instanceId
-            return $null -ne $node -and $node.inst_id -ceq $instanceId -and $node.ipv4_addr -ceq "$address/30" -and $node.hostname -ceq 'or-ci-host'
-        }
-        Wait-Condition 'real TUN adapter has its expected IPv4 and subnet route' {
             $adapters = @(Get-NetAdapter -IncludeHidden | Where-Object Name -EQ $deviceName)
             if ($adapters.Count -ne 1) { return $false }
             $index = $adapters[0].ifIndex
@@ -265,20 +267,37 @@ disable_udp_hole_punching = true
                 @(Get-NetRoute -AddressFamily IPv4 | Where-Object { $_.InterfaceIndex -eq $index -and $_.DestinationPrefix -eq '10.254.231.0/30' }).Count -eq 1
         }
         $ownedIndex = @(Get-NetAdapter -IncludeHidden | Where-Object Name -EQ $deviceName)[0].ifIndex
-        $rpcListeners = @(Get-NetTCPConnection -State Listen | Where-Object LocalPort -EQ $rpcPort)
-        Require ($rpcListeners.Count -eq 1 -and $rpcListeners[0].LocalAddress -ceq '127.0.0.1' -and $rpcListeners[0].OwningProcess -eq $script:core.Id) 'RPC listens only on owned loopback PID and port'
+        $ownedPid = $script:core.Id
+        if ($disableRpc) {
+            Require (-not $script:core.HasExited) 'owned core stays running with RPC disabled'
+            Require (@(Get-NetTCPConnection -State Listen | Where-Object OwningProcess -EQ $ownedPid).Count -eq 0) 'RPC-disabled core has no TCP listeners on any address or port'
+        } else {
+            Wait-Condition 'real instance RPC reports the exact instance ID and IPv4' {
+                Require (-not $script:core.HasExited) 'owned core stays running during RPC startup'
+                $node = Read-Node $rpcPort $instanceId
+                return $null -ne $node -and $node.inst_id -ceq $instanceId -and $node.ipv4_addr -ceq "$address/30" -and $node.hostname -ceq 'or-ci-host'
+            }
+            $rpcListeners = @(Get-NetTCPConnection -State Listen | Where-Object LocalPort -EQ $rpcPort)
+            Require ($rpcListeners.Count -eq 1 -and $rpcListeners[0].LocalAddress -ceq '127.0.0.1' -and $rpcListeners[0].OwningProcess -eq $ownedPid) 'RPC listens only on owned loopback PID and port'
+        }
         Unchanged $baseline (Snapshot $ownedIndex)
-        $checks.Add("round ${round}: actual TUN, IPv4, subnet route and owned loopback RPC; unrelated configuration preserved")
+        if ($disableRpc) {
+            Require (@(Get-NetTCPConnection -State Listen | Where-Object OwningProcess -EQ $ownedPid).Count -eq 0) 'RPC-disabled core still has no TCP listeners after system snapshot'
+        }
+        Require (-not $script:core.HasExited) 'owned core stays running through listener and system checks'
+        $listenerLabel = if ($disableRpc) { 'no TCP listeners' } else { 'owned loopback RPC' }
+        $checks.Add("round ${round}: actual TUN, IPv4, subnet route and $listenerLabel; unrelated configuration preserved")
 
         Stop-Core
-        Wait-Condition 'owned adapter address routes and RPC disappear after forced termination' {
+        Wait-Condition 'owned adapter address routes and TCP listeners disappear after forced termination' {
             return @(Get-NetAdapter -IncludeHidden | Where-Object Name -EQ $deviceName).Count -eq 0 -and
                 @(Get-NetIPAddress | Where-Object { $_.InterfaceIndex -eq $ownedIndex -or $_.IPAddress -eq $address }).Count -eq 0 -and
                 @(Get-NetRoute | Where-Object InterfaceIndex -EQ $ownedIndex).Count -eq 0 -and
-                @(Get-NetTCPConnection -State Listen | Where-Object LocalPort -EQ $rpcPort).Count -eq 0
+                @(Get-NetTCPConnection -State Listen | Where-Object OwningProcess -EQ $ownedPid).Count -eq 0 -and
+                ($disableRpc -or @(Get-NetTCPConnection -State Listen | Where-Object LocalPort -EQ $rpcPort).Count -eq 0)
         }
         Unchanged $baseline (Snapshot)
-        $checks.Add("round ${round}: owned process, hidden adapter, IP, routes and RPC removed; unrelated configuration and sentinels preserved")
+        $checks.Add("round ${round}: owned process, hidden adapter, IP, routes and TCP listeners removed; unrelated configuration and sentinels preserved")
     }
 } catch {
     $failed = $true

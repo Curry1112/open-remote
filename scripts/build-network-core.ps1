@@ -24,13 +24,13 @@ if ($LASTEXITCODE -ne 0 -or $sourceStatus) {
 }
 $patchStat = @(& git -C $sourcePath apply --numstat -- $patchPath)
 if ($LASTEXITCODE -ne 0) { throw 'Could not inspect the network core patch.' }
-$expectedPaths = @('easytier/src/common/network.rs', 'easytier/src/instance/virtual_nic.rs', 'easytier/src/tunnel/fake_tcp/netfilter/mod.rs')
+$expectedPaths = @('easytier/locales/app.yml', 'easytier/src/common/network.rs', 'easytier/src/core.rs', 'easytier/src/instance/virtual_nic.rs', 'easytier/src/tunnel/fake_tcp/netfilter/mod.rs')
 $patchPaths = @($patchStat | ForEach-Object {
     if ($_ -cnotmatch '^[0-9]+\t[0-9]+\t(.+)$') { throw 'Network core patch must only contain source text changes.' }
     $Matches[1]
 } | Sort-Object)
 if ($patchPaths.Count -ne $expectedPaths.Count -or ($patchPaths -join "`n") -cne ($expectedPaths -join "`n")) {
-    throw 'Network core patch must only change the three reviewed source files.'
+    throw 'Network core patch must only change the five reviewed source files.'
 }
 & git -C $sourcePath apply --check -- $patchPath
 if ($LASTEXITCODE -ne 0) { throw 'Network core patch does not apply to the pinned source.' }
@@ -73,6 +73,12 @@ Push-Location -LiteralPath $sourcePath
 try {
     & cargo +1.95.0 build --release --locked --target x86_64-pc-windows-msvc --package easytier --bin easytier-core --bin easytier-cli --features mimalloc
     if ($LASTEXITCODE -ne 0) { throw 'Pinned EasyTier core and CLI build failed.' }
+    $testOutput = @(& cargo +1.95.0 test --release --locked --target x86_64-pc-windows-msvc --package easytier --lib --features mimalloc core::tests::test_disable_rpc_flag -- --exact 2>&1)
+    $testExitCode = $LASTEXITCODE
+    $testOutput | ForEach-Object { Write-Host $_ }
+    if ($testExitCode -ne 0 -or ($testOutput -join "`n") -notmatch '(?m)^test result: ok\. 1 passed; 0 failed;') {
+        throw 'The exact RPC flag parser test must run once and pass.'
+    }
 } finally {
     Pop-Location
 }

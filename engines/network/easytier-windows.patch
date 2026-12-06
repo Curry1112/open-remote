@@ -1,3 +1,17 @@
+diff --git a/easytier/locales/app.yml b/easytier/locales/app.yml
+index 710bb4a..630ac08 100644
+--- a/easytier/locales/app.yml
++++ b/easytier/locales/app.yml
+@@ -66,6 +66,9 @@ core_clap:
+       将本地网络导出到VPN中的其他对等节点，例如：10.0.0.0/24。
+       还支持将代理网络映射到其他CIDR，例如：10.0.0.0/24->192.168.0.0/24
+       其他对等节点可以通过 IP 192.168.0.1 来访问 10.0.0.1
++  disable_rpc:
++    en: "disable only the local API RPC server; config-server management and Magic DNS RPC are controlled separately by their configuration"
++    zh-CN: "仅禁用本地 API RPC 服务；配置服务器管理和 Magic DNS RPC 仍由各自配置独立控制"
+   rpc_portal:
+     en: "rpc portal address to listen for management. 0 means random port, 12345 means listen on 12345 of localhost, 0.0.0.0:12345 means listen on 12345 of all interfaces. default is 0 and will try 15888 first"
+     zh-CN: "用于管理的RPC门户地址。0表示随机端口，12345表示在localhost的12345上监听，0.0.0.0:12345表示在所有接口的12345上监听。默认是0，首先尝试15888"
 diff --git a/easytier/src/common/network.rs b/easytier/src/common/network.rs
 index 9097ad6..026c534 100644
 --- a/easytier/src/common/network.rs
@@ -25,6 +39,72 @@ index 9097ad6..026c534 100644
              }
          }
      }
+diff --git a/easytier/src/core.rs b/easytier/src/core.rs
+index 8587513..bd5e814 100644
+--- a/easytier/src/core.rs
++++ b/easytier/src/core.rs
+@@ -760,6 +760,9 @@ struct LoggingOptions {
+ 
+ #[derive(Parser, Debug)]
+ struct RpcPortalOptions {
++    #[arg(long, help = t!("core_clap.disable_rpc").to_string())]
++    disable_rpc: bool,
++
+     #[arg(
+         short,
+         long,
+@@ -1337,13 +1340,19 @@ async fn run_main(cli: Cli) -> anyhow::Result<()> {
+ 
+     let manager = Arc::new(NetworkInstanceManager::new().with_config_path(cli.config_dir.clone()));
+ 
+-    let _rpc_server = ApiRpcServer::new(
+-        cli.rpc_portal_options.rpc_portal,
+-        cli.rpc_portal_options.rpc_portal_whitelist,
+-        manager.clone(),
+-    )?
+-    .serve()
+-    .await?;
++    let _rpc_server = if cli.rpc_portal_options.disable_rpc {
++        None
++    } else {
++        Some(
++            ApiRpcServer::new(
++                cli.rpc_portal_options.rpc_portal,
++                cli.rpc_portal_options.rpc_portal_whitelist,
++                manager.clone(),
++            )?
++            .serve()
++            .await?,
++        )
++    };
+ 
+     let _web_client = if let Some(config_server_url_s) = cli.config_server.as_ref() {
+         let wc = web_client::run_web_client(
+@@ -1642,6 +1651,24 @@ async fn validate_config(cli: &Cli) -> anyhow::Result<()> {
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn test_disable_rpc_flag() {
++        let defaults = Cli::try_parse_from(["easytier-core"]).unwrap();
++        assert!(!defaults.rpc_portal_options.disable_rpc);
++
++        let disabled = Cli::try_parse_from(["easytier-core", "--disable-rpc"]).unwrap();
++        assert!(disabled.rpc_portal_options.disable_rpc);
++
++        let explicit = Cli::try_parse_from([
++            "easytier-core",
++            "--disable-rpc",
++            "--rpc-portal",
++            "127.0.0.1:15888",
++        ])
++        .unwrap();
++        assert!(explicit.rpc_portal_options.disable_rpc);
++    }
++
+     #[test]
+     fn test_parse_listeners() {
+         type IpSchemeMap = fn(&IpScheme) -> String;
 diff --git a/easytier/src/instance/virtual_nic.rs b/easytier/src/instance/virtual_nic.rs
 index 1faa1fd..25cdb09 100644
 --- a/easytier/src/instance/virtual_nic.rs
