@@ -34,6 +34,8 @@ Files: `docs/architecture.md`, `docs/deployment.md`, `docs/roadmap.md`, `docs/va
 - [x] Run `npm test`, `npm run typecheck`, `npm run build:server` and `npm audit --omit=dev`; inspect all results.
 - [x] Obtain separate spec-compliance and code-quality reviews; fix only substantiated issues and rerun relevant checks.
 - [x] Document exact acceptance, offline recovery/refusal procedure and the difference from live deployment recovery. Keep real hardware/deployment and future migration/release requirements pending.
-- [ ] Commit and push the existing feature branch; update the existing draft PR. Wait for that commit's GitHub CI and inspect results; record verified evidence and artifact identity without rebuilding an unchanged local desktop installer.
+- [x] Commit and push the existing feature branch; update the existing draft PR. Wait for that commit's GitHub CI and inspect results; record verified evidence and artifact identity without rebuilding an unchanged local desktop installer.
+
+Evidence: code commit `a567352` passed PR CI [47680087170](https://github.com/Curry1112/open-remote/actions/runs/47680087170), including 108/108 Linux tests, 15 Windows Electron checks, 5 Windows file checks, actual service/relay containers and NSIS upload. Details and artifact digest are in `docs/validation.md`.
 
 The full UU-like product goal remains active after this bounded database milestone.
