@@ -23,9 +23,14 @@ if ($LASTEXITCODE -ne 0 -or $sourceStatus) {
     throw 'EasyTier source checkout must be clean.'
 }
 $patchStat = @(& git -C $sourcePath apply --numstat -- $patchPath)
-if ($LASTEXITCODE -ne 0 -or $patchStat.Count -ne 1 -or
-    $patchStat[0] -cnotmatch '^0\t[0-9]+\teasytier/src/instance/virtual_nic\.rs$') {
-    throw 'Network core patch must only remove code from virtual_nic.rs.'
+if ($LASTEXITCODE -ne 0) { throw 'Could not inspect the network core patch.' }
+$expectedPaths = @('easytier/src/common/network.rs', 'easytier/src/instance/virtual_nic.rs', 'easytier/src/tunnel/fake_tcp/netfilter/mod.rs')
+$patchPaths = @($patchStat | ForEach-Object {
+    if ($_ -cnotmatch '^[0-9]+\t[0-9]+\t(.+)$') { throw 'Network core patch must only contain source text changes.' }
+    $Matches[1]
+} | Sort-Object)
+if ($patchPaths.Count -ne $expectedPaths.Count -or ($patchPaths -join "`n") -cne ($expectedPaths -join "`n")) {
+    throw 'Network core patch must only change the three reviewed source files.'
 }
 & git -C $sourcePath apply --check -- $patchPath
 if ($LASTEXITCODE -ne 0) { throw 'Network core patch does not apply to the pinned source.' }
@@ -98,6 +103,13 @@ if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($visualStudio)) { throw
 $msvc = Get-ChildItem -LiteralPath (Join-Path $visualStudio 'VC/Tools/MSVC') -Directory | Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
 $dumpbin = Join-Path $msvc.FullName 'bin/Hostx64/x64/dumpbin.exe'
 foreach ($fileName in @('easytier-core.exe', 'easytier-cli.exe')) {
-    & $dumpbin /DEPENDENTS (Join-Path $outputPath $fileName)
+    $binaryPath = Join-Path $outputPath $fileName
+    $imports = & $dumpbin /IMPORTS $binaryPath
+    if ($LASTEXITCODE -ne 0) { throw 'Could not inspect the built PE imports.' }
+    if (($imports -join "`n") -match '(?im)^\s*(?:packet|wpcap)\.dll\s*$') {
+        throw 'Built network binaries must not import Packet.dll or wpcap.dll.'
+    }
+    Write-Host "$fileName has no Packet.dll or wpcap.dll in its normal or delay-loaded imports."
+    & $dumpbin /DEPENDENTS $binaryPath
     if ($LASTEXITCODE -ne 0) { throw 'Could not inspect the built PE dependencies.' }
 }

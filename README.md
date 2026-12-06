@@ -71,6 +71,8 @@ npm run package:win
 
 `npm run smoke:installer` 仅供一次性 GitHub 托管 Windows runner 在打包后执行。它实际安装并启动生成的 EXE，复用完整桌面烟测，再核对同版本重装、普通卸载清理和保留凭据后的重新打开；脚本拒绝普通开发机及自托管 runner。本轮打包态桌面 16 项、安装生命周期 8 项均通过；重开只证明离线加密状态可读，不证明服务令牌仍有效。真实结果和边界见[验证记录](docs/validation.md)，数据保留方式见[安装说明](docs/deployment.md#windows-安装与数据保留)。
 
+独立的 `Network core` CI 用固定源码构建带最小 Windows 补丁的 EasyTier core/CLI，再由 `scripts/smoke-network-core.ps1` 验证实际 TUN、地址、自有 loopback RPC、强制终止后的清理及无关配置保护。构建和运行脚本均拒绝普通开发机与 self-hosted runner；不要伪造 runner 环境变量在现有电脑执行。网络程序不进入当前安装包，也不作为该 CI 的二进制 artifact 上传。此项为应用自有入网的前置验证，实际结果及范围见[验证记录](docs/validation.md)，尚未提供桌面入网、UAC 或双端网络连接。
+
 ## 网络与授权限制
 
 应用账户授权、媒体配对和网络 ACL 是独立边界。撤销共享会删除管理服务授权、结束共享会话，桌面同步后会停止本程序启动的 Moonlight 进程；它不能删除外部 Moonlight 已保存的证书，也不能阻止绕过本程序直接访问上游。彻底撤销时仍须在 Apollo / Sunshine 取消配对，并限制组网 ACL 或主机防火墙。

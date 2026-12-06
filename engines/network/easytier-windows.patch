@@ -1,3 +1,30 @@
+diff --git a/easytier/src/common/network.rs b/easytier/src/common/network.rs
+index 9097ad6..026c534 100644
+--- a/easytier/src/common/network.rs
++++ b/easytier/src/common/network.rs
+@@ -298,19 +298,11 @@ impl IPCollector {
+                 .map(Self::convert_windows_interface)
+                 .collect(),
+             Err(e) => {
+-                tracing::warn!(
++                tracing::error!(
+                     ?e,
+-                    "failed to enumerate interfaces via network-interface, falling back to pnet"
++                    "failed to enumerate interfaces via network-interface"
+                 );
+-                match std::panic::catch_unwind(pnet::datalink::interfaces) {
+-                    Ok(ifaces) => ifaces,
+-                    Err(_) => {
+-                        tracing::error!(
+-                            "failed to enumerate interfaces via both network-interface and pnet"
+-                        );
+-                        Vec::new()
+-                    }
+-                }
++                Vec::new()
+             }
+         }
+     }
 diff --git a/easytier/src/instance/virtual_nic.rs b/easytier/src/instance/virtual_nic.rs
 index 1faa1fd..25cdb09 100644
 --- a/easytier/src/instance/virtual_nic.rs
@@ -92,3 +119,39 @@ index 1faa1fd..25cdb09 100644
                      #[cfg(any(
                          all(target_os = "macos", not(feature = "macos-ne")),
                          target_os = "freebsd"
+diff --git a/easytier/src/tunnel/fake_tcp/netfilter/mod.rs b/easytier/src/tunnel/fake_tcp/netfilter/mod.rs
+index 9817bfb..920080b 100644
+--- a/easytier/src/tunnel/fake_tcp/netfilter/mod.rs
++++ b/easytier/src/tunnel/fake_tcp/netfilter/mod.rs
+@@ -1,3 +1,4 @@
++#[cfg(not(all(windows, any(target_arch = "x86_64", target_arch = "x86"))))]
+ pub mod pnet;
+ 
+ use std::{io, net::SocketAddr, sync::Arc};
+@@ -57,24 +58,11 @@ cfg_select! {
+         pub mod windivert;
+ 
+         pub fn create_tun(
+-            interface_name: &str,
++            _interface_name: &str,
+             src_addr: Option<SocketAddr>,
+             dst_addr: SocketAddr,
+         ) -> io::Result<Arc<dyn super::stack::Tun>> {
+-            match windivert::WinDivertTun::new(src_addr, dst_addr) {
+-                Ok(tun) => Ok(Arc::new(tun)),
+-                Err(e) => {
+-                    tracing::warn!(
+-                        ?e,
+-                        ?dst_addr,
+-                        "WinDivertTun init failed, falling back to PnetTun"
+-                    );
+-                    Ok(Arc::new(pnet::PnetTun::new(
+-                        interface_name,
+-                        pnet::create_packet_filter(src_addr, dst_addr),
+-                    )?))
+-                }
+-            }
++            Ok(Arc::new(windivert::WinDivertTun::new(src_addr, dst_addr)?))
+         }
+     }
+ 

@@ -11,7 +11,9 @@
 ## 固定来源和补丁
 
 - EasyTier v2.6.4，commit `8428a89d2dabc94c97d370ec607c6ca142473626`；保留 Cargo.lock，Rust 1.95.0，Windows MSVC x64，默认 features 加 `mimalloc`。
-- `engines/network/easytier-windows.patch` 仅修改上游 `easytier/src/instance/virtual_nic.rs`：删除应用和接口防火墙自动放行、相应 Drop 删除规则、跨实例 NetworkList 清理，以及把新网络自动改为 Private 的调用。保留按自有接口设置地址、MTU、动态 DNS 注册和 NetBIOS 的上游行为。
+- `engines/network/easytier-windows.patch` 限定三个上游文件：`instance/virtual_nic.rs` 删除应用和接口防火墙自动放行、相应 Drop 删除规则、跨实例 NetworkList 清理，以及把新网络自动改为 Private 的调用。保留按自有接口设置地址、MTU、动态 DNS 注册和 NetBIOS 的上游行为。
+- `common/network.rs` 删除 Windows 接口枚举失败后的 pnet 备用路径；主 `network-interface` 枚举失败时记录错误并返回空接口列表。这会失去该次接口候选，不能承诺与原备用路径等效。
+- `tunnel/fake_tcp/netfilter/mod.rs` 在 Windows x86/x64 不再编译 pnet 过滤器，fake TCP 只保留原 WinDivert 路径并传播其错误；其他平台保留 pnet。正常 TCP/UDP 与默认 Cargo features 不变。上述两处原路径会引入 Npcap `Packet.dll`，本项目不复制该非开源 DLL 来补齐运行依赖。
 - protoc v33.1 官方 win64 ZIP，SHA256 `d7a207fb6eec0e4b1b6613be3b7d11905375b6fd1147a071116eb8e9f24ac53b`；显式 `PROTOC`，不触发上游 build.rs 的自动下载。
 - Wintun 使用同一固定源码内 x64 DLL，SHA256 `e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce`。构建先检查字节与签名，再复制到独立测试目录；记录核心、CLI、DLL 与补丁摘要。
 
@@ -23,7 +25,7 @@
 
 测试使用随机实例 UUID、网络名、秘密、网卡名和 loopback RPC 端口；固定测试 IPv4 /30 先与所有既有非默认 IPv4 路由检查重叠，冲突则失败。配置固定 `routes=[]`、`exit_nodes=[]`、`accept_dns=false`、IPv6/UPnP/打洞关闭，关闭隧道 listeners，仅 RPC 绑定 loopback；不配置公网 peer 或调用已有服务。上游 TCP STUN 探测没有相同的配置关闭入口，允许其在这台一次性 VM 按上游行为探测公共服务器；空 UDP/v6 STUN 列表不能证明无外联。配置经 stdin 和 EOF 传给 core，不把秘密放在参数或文件中。
 
-core 输出关闭日志并在内存排空；CLI `node info` 包含完整秘密配置，只在内存读取指定状态，不打印原文。错误报告使用固定检查名称，避免 PowerShell 异常把配置、命令输出或源码对象写到日志。
+core 的文件日志关闭，console 仅留 error 并在内存排空；CLI `node info` 包含完整秘密配置，只在内存读取指定状态，不打印原文。错误报告使用固定检查名称；核心意外退出时仅输出数值/hex 退出码和固定类别，不输出原始错误，避免把配置或秘密写到日志。构建用 runner 的 MSVC `dumpbin /IMPORTS` 检查实际 core/CLI 的普通及延迟导入，拒绝 `Packet.dll` 或 `wpcap.dll`，再用 `/DEPENDENTS` 输出简短依赖诊断；此项不执行被检查的程序，也不能排除运行时动态加载，仍须结合源码审查与真实启动检查。
 
 ## 实际验收
 
@@ -40,5 +42,7 @@ core 输出关闭日志并在内存排空；CLI `node info` 包含完整秘密�
 本片验证实际 TUN 与 forced termination，不宣称已实现交互式 UAC、优雅关闭、两端互通、打洞、中继或媒体性能。Wintun 创建/关闭内部还会清理 orphan 设备，干净 runner 通过不证明第三方驱动与目标设备所有现有网卡绝对隔离；驱动缓存和本次新建 NetworkList profile 也不要求完全无痕。
 
 后续提权 helper 必须使用受保护的固定载荷，不能提升执行用户可写的安装目录；以明确 DACL、对端进程/token 校验的本地管道输送窄配置，core 在 suspended 状态先加入不外泄句柄的 Job 再继续运行。真实 UAC 同意/取消和目标机器共存仍需单独验收。
+
+本片 loopback RPC 仅用于一次性 VM 诊断，不提供本机用户隔离：固定上游只检查客户端 IP，`node info` 可读完整密钥配置，ConfigRpc 和实例管理还允许修改/新建网络；`STATIC_CONFIG` 不是只读鉴权。后续提权 helper 必须移除或鉴权所有裸 TCP 管理入口，避免绕过受保护 IPC。仅省略 RPC 参数或传端口 0 仍会自动选择监听端口，不能据此认定已经关闭。
 
 双端画面、音频、键鼠、撤权和显示恢复，以及无公网 IPv4/IPv6 的目标跨省 direct/relay 与持续串流测量，继续按 `docs/streaming-acceptance.md` 验收。

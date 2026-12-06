@@ -1,6 +1,6 @@
 # 上游模块、版本与整合边界
 
-核对日期：**2026-12-06（Asia/Shanghai）**。这里区分已安装基线、调查时的上游版本和候选模块；“最新版本”不等于已在本项目验证，也不是自动升级指令。仓库自有代码使用 GPL-3.0-only，上游代码、驱动和分发包保持各自许可。
+核对日期：**2026-12-07（Asia/Shanghai）**。这里区分已安装基线、调查时的上游版本和候选模块；“最新版本”不等于已在本项目验证，也不是自动升级指令。仓库自有代码使用 GPL-3.0-only，上游代码、驱动和分发包保持各自许可。
 
 ## 默认路线及兼容基线
 
@@ -40,6 +40,12 @@ Tailscale v1.106.4 的 Taildrop 有 `file cp/get`，可访问范围由 tailnet �
 EasyTier 及 Tailscale 连接无公网 IPv4/IPv6 的两端时，先尝试穿透；虚拟 IP、服务在线或连接了公网节点都不能证明已与目标设备直连。硬 NAT、UDP 限制和跨省运营商线路可能迫使中继。公共 DERP 是共享兜底资源，不作为高码率串流保证。自有公网节点的两段路径、带宽和流量成本必须实测。
 
 EasyTier 公网节点默认允许其他虚拟网络借用转发；因此候选转发配置使用 `--private-mode true`，只接受相同网络名和密钥。它不是多租户账户系统。未来若加入互不信任租户，应先做网络隔离与授权设计，不能仅靠应用的分享码隐藏同网其他设备。[官方私有模式/转发说明](https://easytier.cn/en/guide/network/host-public-server.html)
+
+应用自有 Windows 网络核心的前置验证另固定到 `v2.6.4` / `8428a89d2dabc94c97d370ec607c6ca142473626`，以仓库内的 `engines/network/easytier-windows.patch` 删除 TUN 启动中的跨实例 NetworkList 清理、自动防火墙增删与网络 Private 分类。保留自有接口的地址、MTU、动态 DNS 注册及 NetBIOS 设置。Windows 接口枚举和 x86/x64 fake TCP 的 pnet 备用路径也被移除：主接口枚举失败会记录错误并返回空列表，WinDivert 失败直接报错，其他平台的 pnet 不变。独立 CI 从源构建 core/CLI，检查实际 PE 普通及延迟导入不含 Packet/wpcap，并加载同一固定源码中的 Wintun。它不替换用户现有 EasyTier，不包含在安装包或上传为网络二进制 artifact。固定工具、字节摘要、测试边界见[受控核心设计](superpowers/specs/2026-12-07-network-core-design.md)。
+
+Wintun Rust wrapper 的 MIT 许可不适用于预编译 `wintun.dll`。DLL 使用独立的 [Wintun Prebuilt Binaries License](https://git.zx2c4.com/wintun/plain/prebuilt-binaries-license.txt?h=0.14.1)，后续随软件分发须保留相应声明并按其条件使用；本轮未把 EasyTier vendored DLL 与官方 0.14.1 ZIP 内字节作对应核验，不能仅凭 wrapper 版本确认 DLL 版本。Wintun 内部还会处理 orphan 设备，干净 runner 的生命周期检查不等于已验收目标机器上所有既有驱动的共存。
+
+固定源码中另附的 x64 `Packet.dll` 版本资源为 Npcap 1.79，签名者为 Nmap Software LLC；其 [1.79 对应许可](https://github.com/nmap/npcap/blob/a3d510b8f18c465ce6719df2546c71c083cd7149/LICENSE) 明确非开源并限制使用和再分发，不能套用 EasyTier 或原 WinPcap 的宽松许可。[实际诊断运行](https://github.com/Curry1112/open-remote/actions/runs/47692956649) 的 core 仍导入 `packet.dll`，且以 `0xC0000135` 缺少依赖退出；本项目据此移除上述备用路径，不把该 DLL 复制进网络测试目录或安装包。修复仍须以当次导入门槛与真实启动结果验收，不能凭源码改动认定通过。
 
 ## 调研过但不混入默认链路的引擎
 
