@@ -6,7 +6,7 @@ $tokens = $null
 $parseErrors = $null
 $ast = [Management.Automation.Language.Parser]::ParseFile($BuilderPath, [ref]$tokens, [ref]$parseErrors)
 if ($parseErrors.Count -ne 0) { throw 'Setup builder AST failed.' }
-foreach ($name in @('Get-ByteHash', 'Assert-PackagePath', 'Read-ArtifactOrigin', 'Read-RequiredFile', 'Add-NoticeBytes', 'Add-NoticeFile', 'Get-NoticeFiles', 'Add-RegistryNotices')) {
+foreach ($name in @('Get-ByteHash', 'Assert-PackagePath', 'Read-ArtifactOrigin', 'Read-RequiredFile', 'Add-NoticeBytes', 'Test-EasyTierLicenseLinkTarget', 'Add-NoticeFile', 'Get-NoticeFiles', 'Add-RegistryNotices')) {
     $definition = @($ast.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq $name }, $true))
     if ($name -ceq 'Add-RegistryNotices' -and $definition.Count -eq 0) { continue }
     if ($definition.Count -ne 1) { throw "Expected exactly one notice helper: $name" }
@@ -42,6 +42,20 @@ $fullText = [Text.Encoding]::UTF8.GetBytes("Full notice fixture.`nPermission and
 $pointerBytes = [Text.Encoding]::UTF8.GetBytes('../LICENSE')
 $knownId = 'registry+https://github.com/rust-lang/crates.io-index#fixture@1.0.0'
 $passed = [Collections.Generic.List[string]]::new()
+$linkTargets = @(
+    @{ value = '../LICENSE'; accepted = $true },
+    @{ value = '..\LICENSE'; accepted = $true },
+    @{ value = '../../LICENSE'; accepted = $false },
+    @{ value = '../license'; accepted = $false },
+    @{ value = '../LICENSE/extra'; accepted = $false },
+    @{ value = 'C:\LICENSE'; accepted = $false }
+)
+foreach ($target in $linkTargets) {
+    if ((Test-EasyTierLicenseLinkTarget $target.value) -ne $target.accepted) {
+        throw "Wrong EasyTier license symlink target decision: $($target.value)"
+    }
+}
+$passed.Add("EasyTier license symlink target preserves exact path across separators ($($linkTargets.Count) inputs)")
 try {
     foreach ($case in @('fixed-source', 'changed-source', 'missing-source', 'unknown-package', 'unknown-version', 'metadata-mismatch', 'wrong-origin', 'known-pointer', 'changed-pointer', 'unknown-pointer', 'bad-download', 'known-git', 'wrong-git-ref', 'git-workspace-mismatch')) {
         [IO.File]::WriteAllBytes($sourceFile, $sourceBytes)

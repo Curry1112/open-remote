@@ -8,7 +8,7 @@ if (-not $IsWindows -or $env:GITHUB_ACTIONS -ne 'true' -or
 if ($args.Count -ne 0) { throw 'Network setup build does not accept arguments.' }
 
 $upstreamCommit = '8428a89d2dabc94c97d370ec607c6ca142473626'
-$patchSha256 = '95ccdb796015966f29f092d1ae513b01fe83e6e36eb6206c19dcde5c688f00de'
+$patchSha256 = '284e1600846d293c932bb32364eaa21d00c53fe1de4e3cf0bdf55e8cabad9098'
 $protocSha256 = 'd7a207fb6eec0e4b1b6613be3b7d11905375b6fd1147a071116eb8e9f24ac53b'
 $wintunSha256 = 'e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce'
 $rustCommit = '59807616e1fa2540724bfbac14d7976d7e4a3860'
@@ -132,6 +132,10 @@ function Add-NoticeBytes([string]$Label, [byte[]]$Data, [string]$Origin) {
     $noticeRecords.Add("$Label | $Origin | SHA256 $(Get-ByteHash $Data)")
 }
 
+function Test-EasyTierLicenseLinkTarget([string]$Target) {
+    return $Target.Replace('\', '/') -ceq '../LICENSE'
+}
+
 function Add-NoticeFile([string]$Path, [string]$Label) {
     $fullPath = [IO.Path]::GetFullPath($Path)
     if (-not $seenNotices.Add($fullPath)) { return }
@@ -142,7 +146,7 @@ function Add-NoticeFile([string]$Path, [string]$Label) {
     if ($easyTierLinks.Contains($fullPath)) {
         $item = Get-Item -LiteralPath $fullPath -Force
         if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
-            if ($item.LinkTarget -cne '../LICENSE') { throw 'Unexpected EasyTier license symlink.' }
+            if (-not (Test-EasyTierLicenseLinkTarget $item.LinkTarget)) { throw 'Unexpected EasyTier license symlink.' }
         } elseif ([Text.Encoding]::UTF8.GetString((Read-RequiredFile $fullPath)).Trim() -cne '../LICENSE') {
             throw 'Unexpected EasyTier license link text.'
         }
@@ -250,7 +254,7 @@ $patchBytes = Read-RequiredFile $patchPath
 if ((Get-ByteHash $patchBytes) -cne $patchSha256) { throw 'Unexpected network patch SHA256.' }
 $sourceCommit = & git -C $sourcePath rev-parse HEAD
 if ($LASTEXITCODE -ne 0 -or $sourceCommit -cne $upstreamCommit) { throw 'Unexpected EasyTier source commit.' }
-$expectedChanges = @(' M easytier/locales/app.yml', ' M easytier/src/common/network.rs', ' M easytier/src/core.rs', ' M easytier/src/instance/virtual_nic.rs', ' M easytier/src/tunnel/fake_tcp/netfilter/mod.rs')
+$expectedChanges = @(' M easytier/Cargo.toml', ' M easytier/locales/app.yml', ' M easytier/src/common/network.rs', ' M easytier/src/core.rs', ' M easytier/src/easytier-core.rs', ' M easytier/src/instance/virtual_nic.rs', ' M easytier/src/tunnel/fake_tcp/netfilter/mod.rs')
 $sourceChanges = @(& git -C $sourcePath status --porcelain --untracked-files=all)
 if ($LASTEXITCODE -ne 0 -or (($sourceChanges | Sort-Object) -join "`n") -cne ($expectedChanges -join "`n")) {
     throw 'EasyTier checkout must contain only the reviewed applied patch.'
