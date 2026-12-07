@@ -7,7 +7,7 @@ import (
 )
 
 var setupNames = [...]string{
-	"easytier-core.exe", "easytier-cli.exe", "wintun.dll",
+	"easytier-core.exe", "easytier-cli.exe", "wintun.dll", "network-helper.exe",
 	"LICENSE.open-remote.txt", "LICENSE.easytier.txt", "LICENSE.wintun.txt",
 	"THIRD_PARTY_LICENSES.txt", "SOURCE.txt", "easytier-windows.patch", "build.json",
 }

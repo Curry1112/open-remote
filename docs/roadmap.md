@@ -19,13 +19,17 @@
 - [x] 已批准会话单文件传输的服务/桌面实现：固定 croc 库、原生选择/确认、后台取消、清单及 SHA-256 校验、不覆盖和可选 IPv4 文件中继配置。实际验证结果另见 validation。
 - [x] SQLite 版本 1、原始开发库识别与不兼容结构拒绝；真实文件测试覆盖拒绝时主库保护和热回滚日志只读失败。
 - [x] 停止隔离服务后完成目录备份和独立恢复，验证账户/设备凭据、授权/分享状态、会话快照及审计保留，临时剪贴板/文件任务不恢复。
-- [x] 固定 EasyTier v2.6.4 源码、Rust/protoc 与 Wintun 字节/签名，在独立 Windows CI 编译实际 core/CLI；移除两处 Npcap 备用路径后，实际普通/延迟导入门槛和 8 项 TUN 生命周期检查均通过，失败诊断及成功记录保留在 validation。
+- [x] 固定 EasyTier v2.6.4 源码、Rust/protoc 与 Wintun 字节/签名，在独立 Windows CI 编译实际 core/CLI；准确提交 `99ff0b3167965f89c6705309b3cef33e1af7f6ec` 的普通与网络 CI 均成功，实际 PE 导入门槛、network 15 项、payload 七个顶层测试和十文件 setup 的 29 个原生子例及清理通过，失败诊断和逐轮边界保留在[验证记录](validation.md)。
 
 代码验证不使用模拟数据冒充真实串流。控制器测试可以验证真实管理 API 与受控子进程接口的协作，但不证明 Moonlight 已在两端接收到画面或输入。
 
+本片已加入[一次性 helper bootstrap](superpowers/specs/2026-12-07-helper-bootstrap-design.md)：固定受保护 helper、broker 原始创建 FILETIME 绑定、双向进程身份认证、窄权限本机管道和有界检测/退出；setup 固定集合更新为十一文件。状态为**实现待 native**，没有接入 Electron、取得网络凭据、启动 EasyTier 或建立服务，不能把它计为应用已拥有入网能力。
+
 ## 2. 双端媒体与网络验收
 
-- [x] 在一次性 Windows VM 通过受控核心的无 Npcap 导入门槛、真实 TUN/IP/路由/RPC、两轮自有进程终止清理和无关配置保护；这是干净 VM 的核心前提，应用入网仍未实现。
+- [x] 在 99ff 的一次性 Windows VM 通过受控核心的无 Npcap 导入门槛、三轮真实 TUN/IP/路由（第三轮禁 RPC）、两项 DLL 负测、自有进程终止清理和无关配置保护；这是干净 VM 的核心前提，应用入网仍未实现。
+- [ ] 对 helper 完整切片取得准确新 head 的普通与网络 CI：十一文件 setup、精确 31 个 helper 原生子例和 31 个 setup 原生子例逐名 PASS、零 SKIP，payload 未筛选执行十个顶层测试及实际普通账户边界，保留原有 Rust/PE/TUN/DLL/完整 notices 与账户、EXE、自有资源清理门槛。31 项 helper 必须含 broker 创建时间不匹配和真实 restricted-medium 权限检查，不能用高权限正测或旧 head 替代。
+- [ ] 在目标 Windows 环境人工验证真实 UAC 同意/取消、用户退出后同意和替代管理员账户明确拒绝；hosted high/high 或 restricted token 不代表真实 linked-token 路径、系统同意界面或签名发行通过。
 - [ ] 记录两端 Windows 版本、被控端 GPU、控制端解码能力、上游实际版本与上下行带宽。
 - [ ] 在两台真实设备完成账户、登记、分享、申请与人工批准。
 - [ ] 同局域网完成 Apollo / Sunshine 与 Moonlight PIN 配对，验证应用列表、桌面、音频和键鼠。

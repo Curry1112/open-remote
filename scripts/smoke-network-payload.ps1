@@ -55,7 +55,13 @@ try {
     if ($testExitCode -ne 0 -or $report -match '(?m)^\s*--- SKIP:') {
         throw 'Every network payload test must run and pass without skips.'
     }
-    foreach ($name in @('TestManifest', 'TestDescriptorPolicy', 'TestInstalledFixture', 'TestInstalledFixture/ordinary-user')) {
+    $requiredPayloadTests = @(
+        'TestPatchBindings', 'TestManifest', 'TestDescriptorPolicy',
+        'TestFixtureDescriptor', 'TestSetupInventory', 'TestSetupStreamRecords',
+        'TestHelperProtocol', 'TestHelperIdentity', 'TestHelperPipePolicy',
+        'TestInstalledFixture', 'TestInstalledFixture/ordinary-user'
+    )
+    foreach ($name in $requiredPayloadTests) {
         if ($report -notmatch "(?m)^\s*--- PASS: $([regex]::Escape($name)) \(") {
             throw 'Required network payload and ordinary-user tests did not pass.'
         }

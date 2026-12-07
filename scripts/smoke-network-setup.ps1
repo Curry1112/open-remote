@@ -62,6 +62,7 @@ try {
         'TestSetupFixture/uninstall-rejects-unknown-file', 'TestSetupFixture/uninstall-rejects-subdirectory',
         'TestSetupFixture/uninstall-rejects-reparse', 'TestSetupFixture/uninstall-rejects-writable',
         'TestSetupFixture/uninstall-rejects-readonly', 'TestSetupFixture/uninstall-rejects-corrupt-core',
+        'TestSetupFixture/uninstall-rejects-corrupt-helper', 'TestSetupFixture/uninstall-rejects-missing-helper',
         'TestSetupFixture/uninstall-rejects-changed-manifest', 'TestSetupFixture/uninstall-rejects-core-ADS',
         'TestSetupFixture/uninstall-rejects-directory-ADS', 'TestSetupFixture/uninstall-rejects-long-ADS',
         'TestSetupFixture/install-rolls-back-partial-write', 'TestSetupFixture/install-rolls-back-completed-write',

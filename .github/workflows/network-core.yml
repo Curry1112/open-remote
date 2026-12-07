@@ -12,6 +12,7 @@ on:
       - 'scripts/build-network-setup.ps1'
       - 'scripts/test-network-notices.ps1'
       - 'scripts/smoke-network-setup.ps1'
+      - 'scripts/smoke-network-helper.ps1'
   pull_request:
     paths:
       - '.github/workflows/network-core.yml'
@@ -22,6 +23,7 @@ on:
       - 'scripts/build-network-setup.ps1'
       - 'scripts/test-network-notices.ps1'
       - 'scripts/smoke-network-setup.ps1'
+      - 'scripts/smoke-network-helper.ps1'
   workflow_dispatch:
 
 permissions:
@@ -46,6 +48,8 @@ jobs:
           cache-dependency-path: engines/network/go.sum
       - name: Verify patch bindings before the core build
         run: go -C engines/network test -mod=readonly -run '^TestPatchBindings$' -count=1 -v
+      - name: Verify helper protocol, identity and pipe policy before the core build
+        run: go -C engines/network test -mod=readonly -gcflags=all=-d=checkptr=2 -run '^(TestHelperProtocol|TestHelperIdentity|TestHelperPipePolicy)$' -count=1 -v
       - name: Verify native fixture descriptor before the core build
         run: go -C engines/network test -mod=readonly -run '^TestFixtureDescriptor$' -count=1 -v
         env:
@@ -67,5 +71,7 @@ jobs:
         run: ./scripts/smoke-network-payload.ps1
       - name: Build fixed embedded network setup and notices
         run: ./scripts/build-network-setup.ps1
+      - name: Verify owned helper bootstrap and medium-user boundary
+        run: ./scripts/smoke-network-helper.ps1
       - name: Verify protected setup, rollback and uninstall
         run: ./scripts/smoke-network-setup.ps1

@@ -248,8 +248,9 @@ $sourcePath = Join-Path $repoPath 'local/upstream-easytier-v2.6.4'
 $corePath = Join-Path $repoPath 'local/network-core'
 $payloadPath = Join-Path $networkPath 'setup-payload'
 $outputPath = Join-Path $repoPath 'local/network-setup.exe'
+$helperPath = Join-Path $repoPath 'local/network-helper.exe'
 $patchPath = Join-Path $networkPath 'easytier-windows.patch'
-foreach ($path in @($payloadPath, $outputPath)) {
+foreach ($path in @($payloadPath, $outputPath, $helperPath)) {
     if (Test-Path -LiteralPath $path) { throw "Setup build output must not already exist: $path" }
 }
 & git -C $repoPath check-ignore --quiet -- engines/network/setup-payload/inventory.json
@@ -413,6 +414,12 @@ $goEnv = ConvertFrom-Json -InputObject ($goEnvOutput -join "`n") -AsHashtable
 if ($goEnv.GOVERSION -cne 'go1.27.4' -or $goEnv.GOOS -cne 'windows' -or $goEnv.GOARCH -cne 'amd64') {
     throw 'Setup requires the pinned Windows amd64 Go 1.27.4 toolchain.'
 }
+if (Test-Path -LiteralPath $helperPath) { throw 'Network helper build output must not already exist.' }
+& go -C $networkPath build -mod=readonly -trimpath -o $helperPath ./cmd/network-helper
+if ($LASTEXITCODE -ne 0) { throw 'Network helper build failed.' }
+$helperBytes = Read-RequiredFile $helperPath
+$helperHash = Get-ByteHash $helperBytes
+$payloadBytes['network-helper.exe'] = $helperBytes
 Add-NoticeFile (Join-Path $goEnv.GOROOT 'LICENSE') "Go $($goEnv.GOVERSION) / LICENSE"
 $moduleOutput = @(& go -C $networkPath list -m -mod=readonly -json golang.org/x/sys)
 if ($LASTEXITCODE -ne 0) { throw 'Could not inspect the actual x/sys module.' }
@@ -441,6 +448,9 @@ foreach ($line in @(
     'Open Remote network setup build inputs; this is not a final distribution legal audit.',
     "Project commit: $projectCommit", "Project source: https://github.com/Curry1112/open-remote/tree/$projectCommit",
     'Build entry: scripts/build-network-core.ps1 and scripts/build-network-setup.ps1', "Setup builder SHA256: $builderHash",
+    "Network helper source: https://github.com/Curry1112/open-remote/tree/$projectCommit/engines/network",
+    'Network helper build: go -C engines/network build -mod=readonly -trimpath -o ../../local/network-helper.exe ./cmd/network-helper',
+    "Network helper SHA256: $helperHash",
     "Fixed registry notice supplement map SHA256: $(Get-ByteHash $registrySupplementBytes)",
     "EasyTier source: https://github.com/EasyTier/EasyTier/tree/$upstreamCommit", "Patch SHA256: $patchSha256",
     "protoc archive: https://github.com/protocolbuffers/protobuf/releases/download/v33.1/protoc-33.1-win64.zip | SHA256 $protocSha256",
@@ -467,23 +477,29 @@ try {
         $aggregate.Write($entry.Value, 0, $entry.Value.Length)
         $aggregate.Write([byte[]]@(10, 10), 0, 2)
     }
-    $payloadBytes['THIRD_PARTY_LICENSES.txt'] = $aggregate.ToArray()
+    $thirdPartyBytes = $aggregate.ToArray()
 } finally { $aggregate.Dispose() }
 $payloadBytes['LICENSE.open-remote.txt'] = Read-RequiredFile (Join-Path $repoPath 'LICENSE')
 $payloadBytes['LICENSE.easytier.txt'] = Read-RequiredFile (Join-Path $sourcePath 'LICENSE')
 $payloadBytes['LICENSE.wintun.txt'] = $wintunLicense
+$payloadBytes['THIRD_PARTY_LICENSES.txt'] = $thirdPartyBytes
 $payloadBytes['SOURCE.txt'] = [Text.Encoding]::UTF8.GetBytes(($sourceLines -join "`n") + "`n")
 $payloadBytes['easytier-windows.patch'] = $patchBytes
 $payloadBytes['build.json'] = $buildBytes
 foreach ($path in @($payloadPath, $outputPath)) {
     if (Test-Path -LiteralPath $path) { throw "Setup build output must not already exist: $path" }
 }
+if ((Get-ByteHash (Read-RequiredFile $helperPath)) -cne $helperHash) { throw 'The current helper changed before embedding.' }
 New-Item -ItemType Directory -Path $payloadPath | Out-Null
 $inventory = [ordered]@{ files = [ordered]@{} }
 foreach ($name in $payloadBytes.Keys) {
     $file = [IO.File]::Open((Join-Path $payloadPath $name), [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
     try { $file.Write($payloadBytes[$name], 0, $payloadBytes[$name].Length) } finally { $file.Dispose() }
     $inventory.files[$name] = Get-ByteHash $payloadBytes[$name]
+}
+if ((Get-ByteHash (Read-RequiredFile (Join-Path $payloadPath 'network-helper.exe'))) -cne $helperHash -or
+    (Get-ByteHash (Read-RequiredFile $helperPath)) -cne $helperHash) {
+    throw 'The embedded helper differs from the current helper build.'
 }
 $inventory | ConvertTo-Json -Depth 3 | Set-Content -LiteralPath (Join-Path $payloadPath 'inventory.json') -Encoding utf8NoBOM
 & go -C $networkPath build -mod=readonly -trimpath -tags network_setup -o $outputPath ./cmd/network-setup

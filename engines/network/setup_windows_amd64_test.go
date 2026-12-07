@@ -203,6 +203,7 @@ func setupReadonly(t *testing.T, path string) {
 func TestSetupFixture(t *testing.T) {
 	programFiles, target, _ := fixtureGuard(t)
 	core := filepath.Join(target, "easytier-core.exe")
+	helper := filepath.Join(target, "network-helper.exe")
 	setupExe := filepath.Join(os.Getenv("GITHUB_WORKSPACE"), "local", "network-setup.exe")
 	if _, err := os.Stat(setupExe); err != nil {
 		t.Fatal("current-build external setup is required")
@@ -226,8 +227,8 @@ func TestSetupFixture(t *testing.T) {
 			t.Fatal("cannot close installed payload")
 		}
 		entries, err := os.ReadDir(target)
-		if err != nil || len(entries) != 10 {
-			t.Fatal("setup did not install exactly ten files")
+		if err != nil || len(entries) != 11 {
+			t.Fatal("setup did not install exactly eleven files")
 		}
 		for _, name := range setupNames {
 			want, readErr := os.ReadFile(filepath.Join(os.Getenv("GITHUB_WORKSPACE"), "engines", "network", "setup-payload", name))
@@ -282,7 +283,9 @@ func TestSetupFixture(t *testing.T) {
 		}
 		f := recordSetupFixture(t, target)
 		before := setupSnapshot(t, target)
-		ordinaryUserFixture(t, f, programFiles, target, core)
+		for _, name := range setupNames {
+			ordinaryUserFixture(t, f, programFiles, target, filepath.Join(target, name))
+		}
 		asOrdinaryFixture(t, func() {
 			if err := Install(); !errors.Is(err, errSetupAdministrator) {
 				t.Errorf("ordinary effective token was not explicitly denied installation: %v", err)
@@ -317,6 +320,25 @@ func TestSetupFixture(t *testing.T) {
 		{"corrupt-core", func(t *testing.T, f *nativeFixture) string {
 			if err := os.WriteFile(core, []byte("corrupt owned core fixture"), 0600); err != nil {
 				t.Fatal("cannot corrupt owned core fixture")
+			}
+			return ""
+		}},
+		{"corrupt-helper", func(t *testing.T, f *nativeFixture) string {
+			data, err := os.ReadFile(helper)
+			if err != nil || len(data) == 0 {
+				t.Fatal("cannot read owned helper fixture")
+			}
+			data[0] ^= 1
+			if err := os.WriteFile(helper, data, 0600); err != nil {
+				t.Fatal("cannot corrupt owned helper fixture")
+			}
+			return ""
+		}},
+		{"missing-helper", func(t *testing.T, f *nativeFixture) string {
+			f.removePath(helper)
+			entries, err := os.ReadDir(target)
+			if err != nil || len(entries) != 10 {
+				t.Fatal("removing the owned helper must leave the old ten-file set")
 			}
 			return ""
 		}},
@@ -406,7 +428,7 @@ func TestSetupFixture(t *testing.T) {
 			calls := 0
 			err := install(func(file *os.File, data []byte) error {
 				calls++
-				if calls == 1 && filepath.Base(file.Name()) != "easytier-core.exe" || calls == 10 && filepath.Base(file.Name()) != "build.json" {
+				if calls == 1 && filepath.Base(file.Name()) != "easytier-core.exe" || calls == 11 && filepath.Base(file.Name()) != "build.json" {
 					t.Error("core must be written first and build manifest last")
 				}
 				directoryHandle, err := fixtureOpen(target, windows.FILE_READ_ATTRIBUTES|windows.READ_CONTROL)
@@ -464,8 +486,8 @@ func TestSetupFixture(t *testing.T) {
 				t.Fatal("install did not reach injected failure")
 			}
 			if fault == "postverify" {
-				if calls != 10 || !strings.Contains(err.Error(), "payload file digest differs from build manifest") {
-					t.Fatalf("all ten writes must complete before actual corrupt-payload verification fails: writes=%d: %v", calls, err)
+				if calls != 11 || !strings.Contains(err.Error(), "payload file digest differs from build manifest") {
+					t.Fatalf("all eleven writes must complete before actual corrupt-payload verification fails: writes=%d: %v", calls, err)
 				}
 			} else if calls != 1 {
 				t.Fatalf("install continued after an injected write failure: %d writes", calls)

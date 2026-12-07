@@ -11,7 +11,7 @@
 | 桌面界面 | 设备、审批、设置、组件/网络诊断和审计；经 preload 白名单调用主进程。 | `apps/desktop/renderer` |
 | 公共适配层 | 配置与地址校验、Moonlight 参数、EasyTier/Tailscale 状态解析、加密存储接口。 | `packages/core` |
 | 文件辅助程序 | 固定 croc 库，核对实际清单后传输单文件；本机适配器负责快照、摘要、取消和不覆盖保存。 | `engines/transfer`、`apps/desktop/src/file-engine.ts` |
-| 网络载荷与安装工具 | 只读检查固定机器目录中的对象权限、构建记录和摘要；独立嵌入式 setup 已实现，原生验收待 CI，尚未接入桌面或提权 helper。 | `engines/network` |
+| 网络载荷与安装工具 | 固定机器目录的只读校验、十文件 setup 与 DLL 搜索基线已通过 hosted VM；本片已加入十一文件 setup 和一次性 helper bootstrap，实现待准确新 head 原生验收，未接入桌面入网。 | `engines/network` |
 | 外部媒体 | Apollo / Sunshine 采集、编码、音频和输入；Moonlight 接收与显示。 | 用户已有的独立进程 |
 | 外部网络 | 复用 EasyTier / Tailscale；可选私有 EasyTier 中继或 Headscale 控制面。 | 已有实例与 `deploy/` 候选配置 |
 
@@ -39,13 +39,17 @@
 
 组件诊断只检查文件、运行进程和已有网络状态，不安装/启动/升级 Apollo、组网服务或驱动，不执行 Tailscale 登录与控制面切换。主机设置入口打开本机管理页面；本项目未将 Apollo / Sunshine 内部管理接口作为稳定 SDK。
 
-应用自有 EasyTier 入网仍未实现。其前置构建固定上游源码并移除 Windows 跨实例 NetworkList 清理、隐式防火墙增删及自动网络分类调用；独立 Windows CI 验证实际 TUN 和强制退出，细节见[受控网络核心设计](superpowers/specs/2026-12-07-network-core-design.md)。网络载荷不进入当前安装包；用户级安装目录不能直接充当提权后的可信程序来源。上游 loopback RPC 也缺少本机用户鉴权，可读密钥及修改网络，本片只在一次性 VM 使用它；后续须保护所有管理入口，并完成受保护载荷、窄权限 UAC/helper、凭据通路及共存验收。
+应用自有 EasyTier 入网仍未实现。其前置构建固定上游源码并移除 Windows 跨实例 NetworkList 清理、隐式防火墙增删及自动网络分类调用；独立 Windows CI 验证实际 TUN 和强制退出，细节见[受控网络核心设计](superpowers/specs/2026-12-07-network-core-design.md)。网络载荷不进入当前安装包；用户级安装目录不能直接充当提权后的可信程序来源。上游 loopback RPC 也缺少本机用户鉴权，可读密钥及修改网络，只在一次性 VM 测试中使用；helper bootstrap 不启动核心或开放管理入口。产品后续仍须禁止不需要的 RPC/config-server/Magic DNS 管理入口，完成固定配置、凭据通路、子进程生命周期与既有环境共存验收。
 
 独立 Go 校验包的 `OpenInstalled()` 仅接受 Windows Known Folder 下固定的 `Program Files\Open Remote Network`，没有路径参数或环境覆盖。它从卷根逐层持有禁止删除共享的目录句柄，以同一句柄检查所有者、DACL、重解析属性、最终路径及文件摘要；直接子项全部检查，文件仅共享读，拒绝硬链接和子目录。`build.json` 严格限定固定来源与三份文件摘要，产品目录和文件还必须禁用 DACL 继承。调用者用完后须 `Close()`。只读校验与普通用户边界已在一次性 hosted VM 通过，范围见[校验器设计](superpowers/specs/2026-12-07-protected-payload-verifier-design.md)和[验证记录](validation.md)。它不启动核心或证明发行者身份。
 
-独立 setup 仅支持已提升管理员的首次 `install` 与精确 `uninstall`，不自动弹 UAC。固定十文件、完整摘要和构建来源内嵌在工具中，拒绝来源/目标覆盖及任何已有安装目录；所有对象创建时即指定 Administrators owner 和受保护 DACL。卸载和错误回滚在任何删除前检查精确成员、对象身份、权限、只读属性和额外数据流，再通过同一 DELETE 句柄移除，不能递归清理未知内容。它不建立服务或操作网络/驱动，与按用户安装的 NSIS 链分开；完整许可构建和原生 setup 测试尚待新提交的 hosted VM 核实，见[安装设计](superpowers/specs/2026-12-07-protected-network-setup-design.md)。工具未签名，正式 UAC/helper、子进程 DLL 加载实测及应用入网仍属后续工作。
+独立 setup 仅支持已提升管理员的首次 `install` 与精确 `uninstall`，不自动弹 UAC。完整摘要和构建来源内嵌在工具中，拒绝来源/目标覆盖及任何已有安装目录；所有对象创建时即指定 Administrators owner 和受保护 DACL。卸载和错误回滚在任何删除前检查精确成员、对象身份、权限、只读属性和额外数据流，再通过同一 DELETE 句柄移除，不能递归清理未知内容。准确前置提交 `99ff0b3167965f89c6705309b3cef33e1af7f6ec` 的完整许可构建、十文件安装与全部 29 个 setup 原生子例已通过，见[安装设计](superpowers/specs/2026-12-07-protected-network-setup-design.md)和[双 CI 验证记录](validation.md)。本片实现把同轮构建的 `network-helper.exe` 置于固定清单第四项，产品共十一文件，`build.json` 保持第十一项末写且仍只记录原三份上游产物；旧十文件目录也不自动接管、修复或升级。十一文件和新增拒绝场景仍待准确新 head 的原生验收。
 
-核心 DLL 搜索补丁在同步入口、Tokio runtime 创建前调用 `SetDefaultDllDirectories`，成功后仅将程序目录与 System32 用于后续默认目录搜索，失败直接退出；不改 CLI。一次性 VM 将保留三轮真实 TUN，并用程序目录缺 Wintun、有效 DLL 仅在 CWD 或 PATH 的两项负测检查回退拒绝；当前尚待该提交的实际 CI。此策略不涵盖 main 前的初始导入、已加载模块或显式路径，也不禁用 WinDivert 驱动；受保护目录校验、认证 IPC、固定配置和子环境仍须由后续 helper 完成，见[子进程 DLL 设计](superpowers/specs/2026-12-07-child-dll-search-design.md)。
+本片已加入一次性 helper bootstrap，**实现待 native**，见[helper 设计](superpowers/specs/2026-12-07-helper-bootstrap-design.md)。固定安装的 `network-helper.exe` 仅接受无 stdin 输入的 `probe-v1` 和管理员 `hello-v1 <brokerPID> <suffix> <creationTime>`。普通入口持有受保护载荷句柄，提权前取得 broker 的原始进程创建 FILETIME；管理员端在同一存活进程句柄上先核对创建时间，再验证 token 和创建管道。双方核对实际 PID 与进程身份，只交换 hello/authenticated/exit。单实例本机管道明确设置 BA owner、OWNER_RIGHTS、窄 logon SID ACL 和 medium label；连接、整段交换及退出观察分别为 10/10/5 秒，成功还要求本轮 helper 实际以 0 退出。它不接受网络配置或密钥，不启动 EasyTier，不建立服务，也没有 Electron 入网入口。
+
+本片后续门槛为准确新 head 的普通和网络 CI，包括十一文件 setup、逐名通过的 31 个 helper 原生子例与 31 个 setup 原生子例，以及未筛选 payload 的十个顶层测试和实际普通账户边界；不能沿用 99ff 的七个 payload 顶层测试或 29 个 setup 原生子例。helper 必须包含创建时间不匹配和真实 restricted-medium 权限检查，无缺项或 SKIP。高权限双进程与 restricted token 均不证明系统 UAC 同意/取消或真实 linked-token 路径；真实 UAC、替代账户明确拒绝、用户退出后同意、签名/可信发行来源和双端媒体仍待另行验收。
+
+核心 DLL 搜索补丁在同步入口、Tokio runtime 创建前调用 `SetDefaultDllDirectories`，成功后仅将程序目录与 System32 用于后续默认目录搜索，失败直接退出；不改 CLI。99ff 的一次性 VM 实际通过 network 15 项：保留三轮真实 TUN，另以两项 sibling DLL 正控制和有效 Wintun 仅在 CWD 或 PATH 的两项负测检查回退拒绝；自有资源清理及无关状态保护通过。此策略不涵盖 main 前的初始导入、已加载模块或显式路径，也不禁用 WinDivert 驱动；固定网络配置、受控子环境及核心子进程管理仍未实现，见[子进程 DLL 设计](superpowers/specs/2026-12-07-child-dll-search-design.md)。
 
 ## 手动剪贴板文本交换
 
