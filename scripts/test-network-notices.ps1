@@ -127,6 +127,70 @@ try {
         if (Test-Path -LiteralPath $pointerFile) { Remove-Item -LiteralPath $pointerFile }
         if (Test-Path -LiteralPath $copyingFile) { Remove-Item -LiteralPath $copyingFile }
     }
+    & {
+        $sourcePath = $fixture
+        $packageRoot = Join-Path $fixture 'easytier'
+        $assetsRoot = Join-Path $fixture 'assets'
+        $assetsLink = Join-Path $packageRoot 'assets'
+        $assetsNotice = Join-Path $assetsRoot 'COPYING'
+        $null = [IO.Directory]::CreateDirectory($packageRoot)
+        $null = [IO.Directory]::CreateDirectory($assetsRoot)
+        try {
+            [IO.File]::WriteAllBytes($assetsNotice, $fullText)
+            function Get-ChildItem([string]$LiteralPath, [switch]$Force) {
+                if ($LiteralPath -ceq $packageRoot -and $case -cnotlike 'assets-text*') {
+                    [pscustomobject]@{
+                        FullName = $(if ($case -ceq 'assets-unknown-link') { Join-Path $packageRoot 'unknown' } else { $assetsLink })
+                        Name = $(if ($case -ceq 'assets-unknown-link') { 'unknown' } else { 'assets' })
+                        PSIsContainer = $true; Attributes = [IO.FileAttributes]::Directory -bor [IO.FileAttributes]::ReparsePoint
+                        LinkType = $(if ($case -ceq 'assets-junction') { 'Junction' } else { 'SymbolicLink' })
+                        LinkTarget = $(if ($case -ceq 'assets-changed-target') { '../../assets' } elseif ($case -ceq 'assets-target-case') { '../Assets' } else { '..\assets' })
+                    }
+                } else { Microsoft.PowerShell.Management\Get-ChildItem -LiteralPath $LiteralPath -Force:$Force }
+            }
+            function Get-Item([string]$LiteralPath, [switch]$Force) {
+                if ($LiteralPath -ceq $sourcePath -and $case -ceq 'assets-reparse-source') {
+                    [pscustomobject]@{
+                        FullName = $sourcePath; PSIsContainer = $true
+                        Attributes = [IO.FileAttributes]::Directory -bor [IO.FileAttributes]::ReparsePoint
+                    }
+                } elseif ($LiteralPath -ceq $assetsRoot -and $case -in @('assets-reparse-target', 'assets-file-target')) {
+                    [pscustomobject]@{
+                        FullName = $assetsRoot; PSIsContainer = $case -cne 'assets-file-target'
+                        Attributes = $(if ($case -ceq 'assets-reparse-target') { [IO.FileAttributes]::Directory -bor [IO.FileAttributes]::ReparsePoint } else { [IO.FileAttributes]::Normal })
+                    }
+                } else { Microsoft.PowerShell.Management\Get-Item -LiteralPath $LiteralPath -Force:$Force }
+            }
+            foreach ($case in @('assets-link', 'assets-text', 'assets-changed-target', 'assets-target-case', 'assets-unindexed-link', 'assets-unknown-link', 'assets-reparse-target', 'assets-file-target', 'assets-junction', 'assets-text-padded', 'assets-reparse-source')) {
+                $targetText = if ($case -ceq 'assets-text-padded') { '../assets ' } else { '../assets' }
+                [IO.File]::WriteAllBytes($assetsLink, [Text.Encoding]::UTF8.GetBytes($targetText))
+                $gitLinkPaths = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+                $easyTierLinks = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+                if ($case -cne 'assets-unindexed-link') { $null = $gitLinkPaths.Add($assetsLink) }
+                $caught = ''
+                $files = $null
+                try { $files = Get-NoticeFiles $packageRoot $true } catch { $caught = $_.Exception.Message }
+                if ($case -in @('assets-link', 'assets-text')) {
+                    if ($caught -ne '' -or $files.Count -ne 1 -or $files[0] -cne $assetsNotice -or
+                        (Get-ByteHash (Read-RequiredFile $files[0])) -cne (Get-ByteHash $fullText)) {
+                        throw "Fixed assets link did not retain its target notice for ${case}: $caught"
+                    }
+                } else {
+                    $expected = if ($case -in @('assets-changed-target', 'assets-target-case', 'assets-junction', 'assets-text-padded')) { 'Unexpected EasyTier assets symlink.' }
+                        elseif ($case -in @('assets-unindexed-link', 'assets-unknown-link')) { 'Unreviewed notice reparse point:*' }
+                        else { 'Notice directory must not be a reparse point:*' }
+                    if ($caught -cnotlike $expected) { throw "Wrong assets link refusal for ${case}: $caught" }
+                }
+                $passed.Add($case)
+            }
+        } finally {
+            foreach ($file in @($assetsLink, $assetsNotice)) {
+                if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file }
+            }
+            [IO.Directory]::Delete($packageRoot, $false)
+            [IO.Directory]::Delete($assetsRoot, $false)
+        }
+    }
 } finally {
     foreach ($file in @($sourceFile, $pointerFile, $copyingFile)) {
         if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file }

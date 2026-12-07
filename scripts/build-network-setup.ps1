@@ -184,6 +184,20 @@ function Get-NoticeFiles([string]$Root, [bool]$Recurse) {
             throw "Notice directory must not be a reparse point: $($directory.FullName)"
         }
         foreach ($item in Get-ChildItem -LiteralPath $directory.FullName -Force) {
+            if ($gitLinkPaths.Contains($item.FullName) -and $item.FullName -ceq (Join-Path $sourcePath 'easytier/assets')) {
+                $linkTarget = if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                    if ($item.LinkType -cne 'SymbolicLink') { throw 'Unexpected EasyTier assets symlink.' }
+                    $item.LinkTarget
+                } else { [Text.Encoding]::UTF8.GetString((Read-RequiredFile $item.FullName)) }
+                if ($linkTarget.Replace('\', '/') -cne '../assets') { throw 'Unexpected EasyTier assets symlink.' }
+                $sourceDirectory = Get-Item -LiteralPath $sourcePath -Force
+                if (-not $sourceDirectory.PSIsContainer -or ($sourceDirectory.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                    throw "Notice directory must not be a reparse point: $sourcePath"
+                }
+                # Resolve only the fixed tracked link; the target retains all normal directory checks.
+                if ($Recurse) { $pending.Push((Join-Path $sourcePath 'assets')) }
+                continue
+            }
             $isNotice = $item.Name -match '^(?:LICEN[CS]E|COPYING|NOTICE|COPYRIGHT)(?:$|[._-])' -or
                 $item.FullName -match '[\\/]licenses?[\\/]'
             if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
