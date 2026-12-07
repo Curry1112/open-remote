@@ -65,16 +65,16 @@ func helperPipeFixture(t *testing.T, name string) {
 		go func() { connected <- helperPipeConnect(handle, process, deadline) }()
 		client, openErr := openHelperPipe(suffix, process, deadline)
 		if openErr != nil {
-			<-connected
-			t.Fatalf("fixture pipe client failed: %v", openErr)
+			connectErr := <-connected
+			t.Fatalf("fixture pipe client failed: %v; server connect failed: %v", openErr, connectErr)
 		}
 		t.Cleanup(func() {
 			if err := client.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
 				t.Error("fixture client cleanup failed")
 			}
 		})
-		if err := <-connected; err != nil {
-			t.Fatal("fixture pipe connect failed")
+		if connectErr := <-connected; connectErr != nil {
+			t.Fatalf("fixture pipe connect failed: %v", connectErr)
 		}
 		server, wrapErr := helperPipeFile(handle, deadline)
 		rawOwned = false

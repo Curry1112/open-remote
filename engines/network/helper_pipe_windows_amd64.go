@@ -112,13 +112,14 @@ func openHelperPipe(suffix string, helper windows.Handle, deadline time.Time) (*
 	if err != nil {
 		return nil, err
 	}
+	var lastOpenErr error
 	for {
 		if err := helperPipeProcessRunning(helper); err != nil {
 			return nil, err
 		}
 		milliseconds, err := helperWaitMilliseconds(deadline)
 		if err != nil {
-			return nil, err
+			return nil, errors.Join(err, lastOpenErr)
 		}
 		pipe, err := windows.CreateFile(name, helperPipeAccess, 0, nil, windows.OPEN_EXISTING,
 			windows.FILE_FLAG_OVERLAPPED|windows.SECURITY_SQOS_PRESENT|windows.SECURITY_IDENTIFICATION, 0)
@@ -131,6 +132,7 @@ func openHelperPipe(suffix string, helper windows.Handle, deadline time.Time) (*
 		if !helperPipeOpenRetryable(err) {
 			return nil, err
 		}
+		lastOpenErr = err
 		if milliseconds > 10 {
 			milliseconds = 10
 		}
