@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 	"unsafe"
@@ -94,18 +95,19 @@ func TestHelperFixture(t *testing.T) {
 		}
 	})
 	t.Run("ordinary-helper-denied", func(t *testing.T) {
-		child := f.child(t, medium)
-		helperFixtureCheckRestricted(t, child.process, false)
 		suffix := f.suffix(t)
 		created, err := helperProcessCreated(windows.CurrentProcess())
 		if err != nil {
 			t.Fatal("cannot query the real parent creation time")
 		}
-		child.send(t, helperFixtureRequest{Action: "ordinary", Path: filepath.Join(target, "network-helper.exe"), Suffix: suffix, BrokerPID: uint32(os.Getpid()), BrokerCreated: created})
-		if !child.reply(t).OK {
-			t.Fatal("ordinary helper role did not fail before deployment or pipe access")
+		command := exec.Command(filepath.Join(target, "network-helper.exe"), "hello-v1", strconv.FormatUint(uint64(os.Getpid()), 10), suffix, strconv.FormatUint(created, 10))
+		command.SysProcAttr = &syscall.SysProcAttr{Token: syscall.Token(medium), HideWindow: true}
+		process := f.start(t, command)
+		process.wait(t, false)
+		var exitCode uint32
+		if windows.GetExitCodeProcess(process.process, &exitCode) != nil || exitCode != 1 || process.stdout.Len() != 0 || process.stderr.String() != "helper: denied\n" {
+			t.Fatal("the real medium helper role did not return its fixed denial before creating a pipe")
 		}
-		child.stop(t)
 		helperFixtureNoPipe(t, suffix)
 	})
 	t.Run("foreign-account-denied", func(t *testing.T) {
@@ -135,6 +137,35 @@ func TestHelperFixture(t *testing.T) {
 		}
 		helperFixtureNoPipe(t, suffix)
 	})
+	t.Run("restricted-medium-no-create-instance", func(t *testing.T) {
+		broker := f.child(t, medium)
+		helperFixtureCheckRestricted(t, broker.process, false)
+		identity, err := helperProcessIdentity(broker.process)
+		if err != nil {
+			t.Fatal("cannot query the fixture broker logon identity")
+		}
+		suffix := f.suffix(t)
+		name, err := windows.UTF16PtrFromString(`\\.\pipe\OpenRemote.Helper.v1.` + suffix)
+		if err != nil {
+			t.Fatal("fixture pipe name failed")
+		}
+		sd, err := windows.SecurityDescriptorFromString(helperPipeSDDL(identity.logonSID))
+		if err != nil {
+			t.Fatal("fixture pipe descriptor failed")
+		}
+		existing := helperPipeFixtureCreate(t, name, sd, false, 2)
+		t.Cleanup(func() {
+			if err := windows.CloseHandle(existing); err != nil {
+				t.Error("fixture pipe handle cleanup failed")
+			}
+		})
+		broker.send(t, helperFixtureRequest{Action: "create-instance", Suffix: suffix})
+		reply := broker.reply(t)
+		if reply.OK || !reply.Denied || reply.Code != uint32(windows.ERROR_ACCESS_DENIED) {
+			t.Fatalf("restricted medium child did not receive access denied creating a second pipe instance: %+v", reply)
+		}
+		broker.stop(t)
+	})
 	t.Run("wrong-client-pid", func(t *testing.T) {
 		suffix := f.suffix(t)
 		process := f.hello(t, windows.CurrentProcess(), suffix, nil)
@@ -153,9 +184,14 @@ func TestHelperFixture(t *testing.T) {
 			t.Fatal("cannot query the real broker identity")
 		}
 		suffix := f.suffix(t)
+		broker, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.SYNCHRONIZE, false, uint32(os.Getpid()))
+		if err != nil {
+			t.Fatal("cannot open a waitable broker process handle")
+		}
+		defer windows.CloseHandle(broker)
 		serverDone := make(chan error, 1)
 		go func() {
-			pipe, err := createHelperPipe(suffix, identity.logonSID, windows.CurrentProcess(), time.Now().Add(10*time.Second))
+			pipe, err := createHelperPipe(suffix, identity.logonSID, broker, time.Now().Add(10*time.Second))
 			if err == nil {
 				var data [1]byte
 				_, err = pipe.Read(data[:])
@@ -323,7 +359,6 @@ func TestHelperFixture(t *testing.T) {
 		access uint32
 		low    bool
 	}{
-		{"restricted-medium-no-create-instance", 0x4, false},
 		{"restricted-medium-no-write-dac", windows.WRITE_DAC, false},
 		{"restricted-medium-no-write-owner", windows.WRITE_OWNER, false},
 		{"low-integrity-write-denied", helperPipeAccess, true},

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"os"
+	"runtime"
 	"testing"
 	"time"
 	"unsafe"
@@ -26,7 +27,15 @@ func helperPipeFixtureSuffix(t *testing.T) string {
 func helperPipeFixture(t *testing.T, name string) {
 	t.Helper()
 	suffix := helperPipeFixtureSuffix(t)
-	process := windows.CurrentProcess()
+	process, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.SYNCHRONIZE, false, uint32(os.Getpid()))
+	if err != nil {
+		t.Fatal("fixture cannot open its real process handle")
+	}
+	t.Cleanup(func() {
+		if windows.CloseHandle(process) != nil {
+			t.Error("fixture process handle cleanup failed")
+		}
+	})
 	identity, err := helperProcessIdentity(process)
 	if err != nil {
 		t.Fatal("fixture pipe identity failed")
@@ -39,17 +48,11 @@ func helperPipeFixture(t *testing.T, name string) {
 	if err != nil {
 		t.Fatal("fixture pipe descriptor failed")
 	}
-	attributes := windows.SecurityAttributes{
-		Length:             uint32(unsafe.Sizeof(windows.SecurityAttributes{})),
-		SecurityDescriptor: sd,
+	firstInstance, maxInstances := true, uint32(1)
+	if name == "pipe-name-squatted" {
+		firstInstance, maxInstances = false, 2
 	}
-	handle, err := windows.CreateNamedPipe(pipeName,
-		windows.PIPE_ACCESS_DUPLEX|windows.FILE_FLAG_FIRST_PIPE_INSTANCE|windows.FILE_FLAG_OVERLAPPED,
-		windows.PIPE_TYPE_BYTE|windows.PIPE_READMODE_BYTE|windows.PIPE_WAIT|windows.PIPE_REJECT_REMOTE_CLIENTS,
-		1, 260, 260, 0, &attributes)
-	if err != nil {
-		t.Fatal("fixture pipe creation failed")
-	}
+	handle := helperPipeFixtureCreate(t, pipeName, sd, firstInstance, maxInstances)
 	rawOwned := true
 	t.Cleanup(func() {
 		if rawOwned && windows.CloseHandle(handle) != nil {
@@ -96,9 +99,14 @@ func helperPipeFixture(t *testing.T, name string) {
 			t.Fatalf("fixture first-instance rejection failed: %v", err)
 		}
 	case "pipe-second-instance-denied":
+		attributes := windows.SecurityAttributes{
+			Length:             uint32(unsafe.Sizeof(windows.SecurityAttributes{})),
+			SecurityDescriptor: sd,
+		}
 		second, err := windows.CreateNamedPipe(pipeName, windows.PIPE_ACCESS_DUPLEX|windows.FILE_FLAG_OVERLAPPED,
 			windows.PIPE_TYPE_BYTE|windows.PIPE_READMODE_BYTE|windows.PIPE_WAIT|windows.PIPE_REJECT_REMOTE_CLIENTS,
 			1, 260, 260, 0, &attributes)
+		runtime.KeepAlive(sd)
 		if err == nil {
 			_ = windows.CloseHandle(second)
 			t.Fatal("fixture created a second pipe instance")
@@ -171,4 +179,24 @@ func helperPipeFixture(t *testing.T, name string) {
 	default:
 		t.Fatal("unknown helper pipe fixture")
 	}
+}
+
+func helperPipeFixtureCreate(t *testing.T, name *uint16, sd *windows.SECURITY_DESCRIPTOR, firstInstance bool, maxInstances uint32) windows.Handle {
+	t.Helper()
+	attributes := windows.SecurityAttributes{
+		Length:             uint32(unsafe.Sizeof(windows.SecurityAttributes{})),
+		SecurityDescriptor: sd,
+	}
+	openMode := uint32(windows.PIPE_ACCESS_DUPLEX | windows.FILE_FLAG_OVERLAPPED)
+	if firstInstance {
+		openMode |= windows.FILE_FLAG_FIRST_PIPE_INSTANCE
+	}
+	handle, err := windows.CreateNamedPipe(name, openMode,
+		windows.PIPE_TYPE_BYTE|windows.PIPE_READMODE_BYTE|windows.PIPE_WAIT|windows.PIPE_REJECT_REMOTE_CLIENTS,
+		maxInstances, 260, 260, 0, &attributes)
+	runtime.KeepAlive(sd)
+	if err != nil {
+		t.Fatal("fixture pipe creation failed")
+	}
+	return handle
 }

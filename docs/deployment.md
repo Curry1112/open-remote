@@ -68,7 +68,7 @@ docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.r
 
 此节点使用 `--no-tun`，只提供 EasyTier 通道/转发，不创建宿主虚拟网卡，不配置宿主子网路由，因此未给予 `privileged`、`NET_ADMIN`、`NET_RAW` 或 `/dev/net/tun`。依据是上游的无 TUN 模式和公网节点支持；这与创建虚拟 IP 网卡的普通 EasyTier 容器不同，后者的官方示例使用 TUN、`NET_ADMIN`/`NET_RAW`，并常用 host 网络。本仓库没有把普通节点的额外权限加给中继。
 
-`--private-mode true` 拒绝其他网络名和密钥的节点，避免默认公网共享转发。它是一个**单租户私有网络**；不能把所有互不信任用户放在同一密钥下，再宣称已经实现网络租户隔离。公网节点会消耗上下行带宽和流量，不能用公共免费节点长期承载产品媒体。
+`--private-mode true` 以共享网络密钥作为接入边界；固定上游也允许网络名不同但密钥相同的节点进入，并可能接受已建立信任的 foreign credential。当前 Compose 只配置一个静态 relay 身份，不设置该信任引导流程，因此每个会话使用互不相同的随机密钥时不能接入这个 relay。它是一个**单一信任圈的私有中继**，不能把所有互不信任用户放在同一密钥下，再宣称已经实现网络租户隔离。若以后使用不同随机会话身份，须另行验证 `private-mode=false` 等方案，并限制 relay 入口在受信任设备范围内；默认网络名白名单不是账户认证。公网节点会消耗上下行带宽和流量，不能用公共免费节点长期承载产品媒体。
 
 两端仅在用户主动选择建立新网络时，用相同网络名/密钥连接 `tcp://中继公网域名:11010` 或 `udp://中继公网域名:11010`。已有 EasyTier 服务应由用户通过它自己的管理方式调整，不要直接再运行一份占用相同 RPC/TUN 的实例。连接后检查 `easytier-cli --output json peer`、`route`，再将对端的 EasyTier 虚拟 IP 填入 Open Remote。不能把“已连接公网节点”当成“对端媒体已直连”。
 

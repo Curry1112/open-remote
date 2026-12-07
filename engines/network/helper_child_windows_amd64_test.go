@@ -519,6 +519,15 @@ func TestHelperChildFixture(t *testing.T) {
 				}
 				err = errors.Join(err, windows.CloseHandle(handle))
 			}
+		case "create-instance":
+			name := `\\.\pipe\OpenRemote.Helper.v1.` + request.Suffix
+			var handle windows.Handle
+			handle, err = windows.CreateNamedPipe(fixturePointer(t, name), windows.PIPE_ACCESS_DUPLEX|windows.FILE_FLAG_OVERLAPPED,
+				windows.PIPE_TYPE_BYTE|windows.PIPE_READMODE_BYTE|windows.PIPE_WAIT|windows.PIPE_REJECT_REMOTE_CLIENTS,
+				2, 260, 260, 0, nil)
+			if err == nil {
+				err = windows.CloseHandle(handle)
+			}
 		case "pipe":
 			var pipe *os.File
 			pipe, err = openHelperPipe(request.Suffix, windows.Handle(request.Handle), time.Now().Add(10*time.Second))
