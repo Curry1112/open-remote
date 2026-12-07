@@ -10,6 +10,7 @@ on:
       - 'scripts/smoke-network-core.ps1'
       - 'scripts/smoke-network-payload.ps1'
       - 'scripts/build-network-setup.ps1'
+      - 'scripts/test-network-notices.ps1'
       - 'scripts/smoke-network-setup.ps1'
   pull_request:
     paths:
@@ -19,6 +20,7 @@ on:
       - 'scripts/smoke-network-core.ps1'
       - 'scripts/smoke-network-payload.ps1'
       - 'scripts/build-network-setup.ps1'
+      - 'scripts/test-network-notices.ps1'
       - 'scripts/smoke-network-setup.ps1'
   workflow_dispatch:
 
@@ -36,6 +38,8 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - name: Verify notice source and supplement boundaries without native code
+        run: ./scripts/test-network-notices.ps1
       - uses: actions/setup-go@v6
         with:
           go-version-file: engines/network/go.mod

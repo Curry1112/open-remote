@@ -1,0 +1,122 @@
+param([string]$BuilderPath = (Join-Path $PSScriptRoot 'build-network-setup.ps1'))
+
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+$tokens = $null
+$parseErrors = $null
+$ast = [Management.Automation.Language.Parser]::ParseFile($BuilderPath, [ref]$tokens, [ref]$parseErrors)
+if ($parseErrors.Count -ne 0) { throw 'Setup builder AST failed.' }
+foreach ($name in @('Get-ByteHash', 'Assert-PackagePath', 'Read-ArtifactOrigin', 'Read-RequiredFile', 'Add-NoticeBytes', 'Add-NoticeFile', 'Get-NoticeFiles', 'Add-RegistryNotices')) {
+    $definition = @($ast.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq $name }, $true))
+    if ($name -ceq 'Add-RegistryNotices' -and $definition.Count -eq 0) { continue }
+    if ($definition.Count -ne 1) { throw "Expected exactly one notice helper: $name" }
+    . ([scriptblock]::Create($definition[0].Extent.Text))
+}
+$packageLoop = @($ast.FindAll({ param($node) $node -is [Management.Automation.Language.ForEachStatementAst] -and $node.Variable.VariablePath.UserPath -ceq 'manifestPath' }, $true))
+if ($packageLoop.Count -ne 1) { throw 'Expected one Cargo package notice loop.' }
+$collect = $false
+$statements = @($packageLoop[0].Body.Statements | Where-Object {
+    if ($_.Extent.Text.StartsWith('$packageId = $artifacts[$manifestPath].package_id', [StringComparison]::Ordinal)) { $collect = $true }
+    $collect
+})
+$noticeBlock = [scriptblock]::Create(($statements.Extent.Text -join "`n"))
+function Read-VerifiedUrl([string]$Url, [string]$Sha256) {
+    if ($Url -cne 'https://example.invalid/fixed/LICENSE' -or (Get-ByteHash $fullText) -cne $Sha256) { throw 'Supplement download SHA256 differs.' }
+    $script:downloads++
+    return ,$fullText
+}
+function Assert-GitWorkspace([string]$Root, [string]$Commit) {
+    if ($Root -cne $fixture -or $Commit -cne '5eb28f7a686858eea4f4933534ed989d3b71dc2a' -or $case -ceq 'git-workspace-mismatch') {
+        throw 'Fixed Git workspace differs.'
+    }
+    $script:gitChecks++
+}
+$fixture = Join-Path ([IO.Path]::GetTempPath()) ('open-remote-notices-' + [Guid]::NewGuid().ToString('N'))
+$null = [IO.Directory]::CreateDirectory($fixture)
+$manifestPath = Join-Path $fixture 'Cargo.toml'
+$sourceFile = Join-Path $fixture 'source.rs'
+$pointerFile = Join-Path $fixture 'LICENSE'
+$copyingFile = Join-Path $fixture 'COPYING'
+$sourceBytes = [Text.Encoding]::UTF8.GetBytes("// Original attribution.`n// Original license declaration.`n")
+$fullText = [Text.Encoding]::UTF8.GetBytes("Full notice fixture.`nPermission and conditions retained.`n")
+$pointerBytes = [Text.Encoding]::UTF8.GetBytes('../LICENSE')
+$knownId = 'registry+https://github.com/rust-lang/crates.io-index#fixture@1.0.0'
+$passed = [Collections.Generic.List[string]]::new()
+try {
+    foreach ($case in @('fixed-source', 'changed-source', 'missing-source', 'unknown-package', 'unknown-version', 'metadata-mismatch', 'wrong-origin', 'known-pointer', 'changed-pointer', 'unknown-pointer', 'bad-download', 'known-git', 'wrong-git-ref', 'git-workspace-mismatch')) {
+        [IO.File]::WriteAllBytes($sourceFile, $sourceBytes)
+        if ($case -eq 'changed-source') { [IO.File]::AppendAllText($sourceFile, 'changed') }
+        if ($case -eq 'missing-source') { Remove-Item -LiteralPath $sourceFile }
+        if ($case -match 'pointer') { [IO.File]::WriteAllBytes($pointerFile, $pointerBytes) }
+        if ($case -eq 'changed-pointer') { [IO.File]::AppendAllText($pointerFile, 'changed') }
+        if ($case -match 'git') { [IO.File]::WriteAllBytes($copyingFile, $fullText) }
+        $checks = @{ 'source.rs' = Get-ByteHash $sourceBytes }
+        $pointers = @()
+        if ($case -in @('known-pointer', 'changed-pointer')) {
+            $checks['LICENSE'] = Get-ByteHash $pointerBytes
+            $pointers = @('LICENSE')
+        }
+        $registrySupplements = @{
+            $knownId = @{ checks = $checks; embedded = @('source.rs'); pointers = $pointers; notices = @(
+                @{ label = 'fixed full text'; url = 'https://example.invalid/fixed/LICENSE'; sha256 = $(if ($case -eq 'bad-download') { '0' * 64 } else { Get-ByteHash $fullText }) }
+            ) }
+        }
+        $artifactId = switch ($case) {
+            'unknown-package' { $knownId.Replace('fixture@', 'unknown@') }
+            'unknown-version' { $knownId.Replace('@1.0.0', '@2.0.0') }
+            'metadata-mismatch' { $knownId.Replace('fixture@', 'mismatch@') }
+            'wrong-origin' { $knownId.Replace('crates.io-index', 'other-index') }
+            'known-git' { 'git+https://github.com/EasyTier/service-manager-rs.git?branch=main#fixture@1.0.0' }
+            'git-workspace-mismatch' { 'git+https://github.com/EasyTier/service-manager-rs.git?branch=main#fixture@1.0.0' }
+            'wrong-git-ref' { 'git+https://github.com/EasyTier/service-manager-rs.git?branch=unreviewed#fixture@1.0.0' }
+            default { $knownId }
+        }
+        $package = @{ name = 'fixture'; version = '1.0.0'; manifest_path = $manifestPath; license_file = $null }
+        if ($case -ceq 'unknown-package') { $package.name = 'unknown' }
+        if ($case -ceq 'unknown-version') { $package.version = '2.0.0' }
+        $artifacts = @{ $manifestPath = @{ package_id = $artifactId } }
+        $record = @{ Workspace = $fixture }
+        $noticeSections = [Collections.Generic.SortedDictionary[string, byte[]]]::new([StringComparer]::Ordinal)
+        $noticeRecords = [Collections.Generic.List[string]]::new()
+        $seenNotices = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        $easyTierLinks = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        $gitLinkPaths = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        $script:downloads = 0
+        $script:gitChecks = 0
+        $caught = ''
+        try { & $noticeBlock } catch { $caught = $_.Exception.Message }
+        if ($case -in @('fixed-source', 'known-pointer')) {
+            if ($caught -ne '' -or $noticeSections.Count -ne 2 -or $downloads -ne 1 -or
+                (Get-ByteHash $noticeSections["Cargo $knownId / source.rs"]) -cne (Get-ByteHash $sourceBytes) -or
+                (Get-ByteHash $noticeSections["Cargo $knownId supplemental / fixed full text"]) -cne (Get-ByteHash $fullText)) {
+                throw "Original source or full supplemental bytes were not retained for ${case}: $caught"
+            }
+        } elseif ($case -ceq 'known-git') {
+            if ($caught -ne '' -or $gitChecks -ne 1 -or $downloads -ne 0 -or $noticeSections.Count -ne 1) {
+                throw "Fixed Git artifact did not pass its workspace verifier: $caught"
+            }
+        } elseif ($caught -eq '') { throw "Invalid notice case accepted: $case" }
+        if ($case -notin @('fixed-source', 'known-pointer', 'known-git', 'unknown-pointer') -and
+            ($downloads -ne 0 -or $noticeSections.Count -ne 0)) { throw "Invalid source was collected or downloaded before rejection: $case" }
+        $expectedRefusal = switch ($case) {
+            { $_ -in @('unknown-package', 'unknown-version') } { 'No full notice material for compiled package:*' }
+            'metadata-mismatch' { 'Cargo metadata and artifact package names or versions differ.' }
+            { $_ -in @('wrong-origin', 'wrong-git-ref') } { 'Unsupported Cargo artifact source or Git ref:*' }
+            { $_ -in @('changed-source', 'changed-pointer') } { 'Pinned registry notice source differs:*' }
+            'git-workspace-mismatch' { 'Fixed Git workspace differs.' }
+            'unknown-pointer' { 'Unresolved notice link:*' }
+            'bad-download' { 'Supplement download SHA256 differs.' }
+            default { '' }
+        }
+        if ($expectedRefusal -ne '' -and $caught -cnotlike $expectedRefusal) { throw "Wrong refusal for ${case}: $caught" }
+        $passed.Add($case)
+        if (Test-Path -LiteralPath $pointerFile) { Remove-Item -LiteralPath $pointerFile }
+        if (Test-Path -LiteralPath $copyingFile) { Remove-Item -LiteralPath $copyingFile }
+    }
+} finally {
+    foreach ($file in @($sourceFile, $pointerFile, $copyingFile)) {
+        if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file }
+    }
+    [IO.Directory]::Delete($fixture, $false)
+}
+[pscustomobject]@{ check = 'actual Cargo notice block; filesystem and bytes only'; cases = $passed; count = $passed.Count; result = 'PASS' } | ConvertTo-Json -Depth 3

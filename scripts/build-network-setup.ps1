@@ -195,8 +195,37 @@ function Get-NoticeFiles([string]$Root, [bool]$Recurse) {
     return ,$files
 }
 
+function Add-RegistryNotices([string]$Id, [string]$Root, [Collections.Generic.List[string]]$Files) {
+    if ($registrySupplements.Keys -cnotcontains $Id) { return 0 }
+    $supplement = $registrySupplements[$Id]
+    foreach ($entry in $supplement.checks.GetEnumerator()) {
+        $path = [IO.Path]::GetFullPath([IO.Path]::Combine($Root, $entry.Key))
+        Assert-PackagePath $Root $path
+        if ((Get-ByteHash (Read-RequiredFile $path)) -cne $entry.Value) {
+            throw "Pinned registry notice source differs: $Id / $($entry.Key)"
+        }
+        $noticeRecords.Add("Cargo $Id supplement source / $($entry.Key) | $path | SHA256 $($entry.Value)")
+    }
+    foreach ($relative in $supplement.embedded) {
+        if ($supplement.checks.Keys -cnotcontains $relative) { throw 'Embedded notice has no fixed source hash.' }
+        $Files.Add([IO.Path]::GetFullPath([IO.Path]::Combine($Root, $relative)))
+    }
+    foreach ($relative in $supplement.pointers) {
+        if ($supplement.checks.Keys -cnotcontains $relative) { throw 'Notice pointer has no fixed source hash.' }
+        $path = [IO.Path]::GetFullPath([IO.Path]::Combine($Root, $relative))
+        while ($Files.Remove($path)) { }
+        $noticeRecords.Add("Cargo $Id resolved pointer / $relative | $path | SHA256 $($supplement.checks[$relative]) | fixed supplemental full text below")
+    }
+    foreach ($notice in $supplement.notices) {
+        Add-NoticeBytes "Cargo $Id supplemental / $($notice.label)" (Read-VerifiedUrl $notice.url $notice.sha256) $notice.url
+    }
+    return $supplement.notices.Count
+}
+
 $repoPath = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $networkPath = Join-Path $repoPath 'engines/network'
+$registrySupplementBytes = Read-RequiredFile (Join-Path $networkPath 'notice-supplements.json')
+$registrySupplements = ConvertFrom-Json -InputObject ([Text.UTF8Encoding]::new($false, $true).GetString($registrySupplementBytes)) -AsHashtable
 $sourcePath = Join-Path $repoPath 'local/upstream-easytier-v2.6.4'
 $corePath = Join-Path $repoPath 'local/network-core'
 $payloadPath = Join-Path $networkPath 'setup-payload'
@@ -315,6 +344,7 @@ try {
             }
             $files.Add($embeddedNotice)
         }
+        $supplementCount = Add-RegistryNotices $packageId $packageRoot $files
         foreach ($path in $files) {
             Add-NoticeFile $path ("Cargo $packageId / " + [IO.Path]::GetRelativePath($packageRoot, $path).Replace('\', '/'))
         }
@@ -322,7 +352,7 @@ try {
             $workspaceFiles = Get-NoticeFiles $record.Workspace $false
             foreach ($path in $workspaceFiles) { Add-NoticeFile $path "Cargo $packageId workspace / $([IO.Path]::GetFileName($path))" }
             if ($files.Count -eq 0 -and $workspaceFiles.Count -eq 0) { throw "No full notice material for compiled package: $packageId" }
-        } elseif ($files.Count -eq 0) { throw "No full notice material for compiled package: $packageId" }
+        } elseif ($files.Count -eq 0 -and $supplementCount -eq 0) { throw "No full notice material for compiled package: $packageId" }
     }
 } finally { Pop-Location }
 foreach ($path in @('src/common/tracing_rolling_appender/LICENSE', 'src/gateway/fast_socks5/LICENSE', 'src/tunnel/fake_tcp/LICENSE')) {
@@ -393,6 +423,7 @@ foreach ($line in @(
     'Open Remote network setup build inputs; this is not a final distribution legal audit.',
     "Project commit: $projectCommit", "Project source: https://github.com/Curry1112/open-remote/tree/$projectCommit",
     'Build entry: scripts/build-network-core.ps1 and scripts/build-network-setup.ps1', "Setup builder SHA256: $builderHash",
+    "Fixed registry notice supplement map SHA256: $(Get-ByteHash $registrySupplementBytes)",
     "EasyTier source: https://github.com/EasyTier/EasyTier/tree/$upstreamCommit", "Patch SHA256: $patchSha256",
     "protoc archive: https://github.com/protocolbuffers/protobuf/releases/download/v33.1/protoc-33.1-win64.zip | SHA256 $protocSha256",
     "protoc executable: $env:PROTOC | SHA256 $protocExeHash", "Cargo target: $target",
