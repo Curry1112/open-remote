@@ -37,6 +37,7 @@ type helperFixtureReply struct {
 	Denied  bool
 	Timeout bool
 	Elapsed int64
+	Code    uint32
 }
 
 type helperFixtureProcess struct {
@@ -75,17 +76,17 @@ func (f *helperFixtureSuite) start(t *testing.T, command *exec.Cmd) *helperFixtu
 	p := &helperFixtureProcess{done: make(chan struct{})}
 	command.Stdout, command.Stderr = &p.stdout, &p.stderr
 	if err := command.Start(); err != nil {
-		t.Fatal("cannot create the required fixture process")
+		t.Fatalf("cannot create the required fixture process: %v", err)
 	}
 	var copyErr error
 	err := command.Process.WithHandle(func(handle uintptr) {
 		copyErr = windows.DuplicateHandle(windows.CurrentProcess(), windows.Handle(handle), windows.CurrentProcess(), &p.process,
 			windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.SYNCHRONIZE|windows.PROCESS_TERMINATE|windows.PROCESS_DUP_HANDLE, false, 0)
 	})
-	if errors.Join(err, copyErr) != nil {
+	if err := errors.Join(err, copyErr); err != nil {
 		_ = command.Process.Kill()
 		_ = command.Wait()
-		t.Fatal("cannot retain the created fixture process object")
+		t.Fatalf("cannot retain the created fixture process object: %v", err)
 	}
 	f.processes = append(f.processes, p)
 	go func() {
@@ -101,7 +102,7 @@ func (p *helperFixtureProcess) wait(t *testing.T, success bool) {
 	select {
 	case <-p.done:
 		if (p.waitErr == nil) != success {
-			t.Fatal("fixture process exit did not match the required result")
+			t.Fatalf("fixture process exit did not match the required result: %v", p.waitErr)
 		}
 	case <-time.After(15 * time.Second):
 		t.Fatal("fixture process did not exit within its observation budget")
@@ -119,8 +120,8 @@ func (p *helperFixtureProcess) terminate(t *testing.T) {
 		t.Fatal("cannot inspect the owned fixture process")
 	}
 	if state == uint32(windows.WAIT_TIMEOUT) {
-		if windows.TerminateProcess(p.process, 97) != nil {
-			t.Fatal("cannot terminate the owned fixture process")
+		if err := windows.TerminateProcess(p.process, 97); err != nil {
+			t.Fatalf("cannot terminate the owned fixture process: %v", err)
 		}
 	} else if state != windows.WAIT_OBJECT_0 {
 		t.Fatal("unexpected owned fixture process wait state")
@@ -247,7 +248,12 @@ func (p *helperFixtureChild) reply(t *testing.T) helperFixtureReply {
 	select {
 	case reply, ok := <-p.replies:
 		if !ok {
-			t.Fatal("fixture child closed its response before completing the action")
+			select {
+			case <-p.done:
+				t.Fatalf("fixture child closed its response before completing the action: exit=%v stdout=%.2048q stderr=%.2048q", p.waitErr, p.stdout.String(), p.stderr.String())
+			case <-time.After(time.Second):
+				t.Fatal("fixture child closed its response and remained alive after the exit observation budget")
+			}
 		}
 		return reply
 	case <-time.After(15 * time.Second):
@@ -545,7 +551,9 @@ func TestHelperChildFixture(t *testing.T) {
 		default:
 			err = errHelperPeer
 		}
-		if encoder.Encode(helperFixtureReply{OK: err == nil, Denied: errors.Is(err, windows.ERROR_ACCESS_DENIED), Timeout: errors.Is(err, os.ErrDeadlineExceeded), Elapsed: time.Since(start).Milliseconds()}) != nil {
+		var code syscall.Errno
+		errors.As(err, &code)
+		if encoder.Encode(helperFixtureReply{OK: err == nil, Denied: errors.Is(err, windows.ERROR_ACCESS_DENIED), Timeout: errors.Is(err, os.ErrDeadlineExceeded), Elapsed: time.Since(start).Milliseconds(), Code: uint32(code)}) != nil {
 			os.Exit(125)
 		}
 	}

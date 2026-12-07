@@ -93,7 +93,7 @@ func helperPipeFixture(t *testing.T, name string) {
 			t.Fatal("fixture occupied pipe name was reused")
 		}
 		if !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
-			t.Fatal("fixture first-instance rejection failed")
+			t.Fatalf("fixture first-instance rejection failed: %v", err)
 		}
 	case "pipe-second-instance-denied":
 		second, err := windows.CreateNamedPipe(pipeName, windows.PIPE_ACCESS_DUPLEX|windows.FILE_FLAG_OVERLAPPED,
@@ -130,7 +130,7 @@ func helperPipeFixture(t *testing.T, name string) {
 		}
 	case "connect-cancel-drained":
 		if err := helperPipeConnect(handle, process, time.Now().Add(100*time.Millisecond)); !errors.Is(err, os.ErrDeadlineExceeded) {
-			t.Fatal("fixture pending connect did not time out")
+			t.Fatalf("fixture pending connect did not time out: %v", err)
 		}
 		if err := windows.CancelIoEx(handle, nil); err != windows.ERROR_NOT_FOUND {
 			t.Fatal("fixture connect still had outstanding I/O")

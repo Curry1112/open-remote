@@ -166,12 +166,12 @@ func TestHelperFixture(t *testing.T) {
 		joined := false
 		t.Cleanup(func() {
 			if !joined {
-				<-serverDone
+				t.Logf("wrong-server fixture stopped before the expected join: %v", <-serverDone)
 			}
 		})
 		err = exchangeHelper(expected.process, suffix, time.Now().Add(10*time.Second))
 		if !errors.Is(err, errHelperPeer) {
-			t.Fatal("a server PID different from the retained expected process was accepted")
+			t.Fatalf("wrong server PID did not return the required peer rejection: %v", err)
 		}
 		expected.stop(t)
 		serverErr := <-serverDone
@@ -341,7 +341,7 @@ func TestHelperFixture(t *testing.T) {
 			broker.send(t, helperFixtureRequest{Action: "access", Suffix: suffix, Access: boundary.access})
 			reply := broker.reply(t)
 			if reply.OK || !reply.Denied {
-				t.Fatal("the actual restricted child was not explicitly denied the forbidden access")
+				t.Fatalf("the actual restricted child was not explicitly denied the forbidden access: %+v", reply)
 			}
 			broker.stop(t)
 			helperFixtureDenied(t, process, false)
@@ -349,9 +349,10 @@ func TestHelperFixture(t *testing.T) {
 	}
 	t.Run("restricted-medium-owner-rights", func(t *testing.T) { f.ownerRights(t, medium) })
 	t.Run("exact-cleanup", func(t *testing.T) {
-		for _, process := range f.processes {
+		for index, process := range f.processes {
 			if !process.closed {
-				t.Fatal("an owned fixture process or retained handle escaped its subtest cleanup")
+				state, err := windows.WaitForSingleObject(process.process, 0)
+				t.Fatalf("owned fixture process %d or retained handle escaped its subtest cleanup: state=%d err=%v", index, state, err)
 			}
 		}
 		for _, suffix := range f.suffixes {
