@@ -20,6 +20,12 @@
 
 不新增依赖、不改 EasyTier 补丁、core build.json、Electron/preload/renderer、管理服务、现有诊断入口或用户网络配置。本片无无人值守服务、网络配置/密钥输入、任意路径、安装覆盖/升级、测试环境后门或 UAC 弹窗超时。
 
+## P12 原生失败后的最小修复
+
+- [x] 完整审计准确 `f32f1a7` 的两组 CI；普通 CI 成功，网络 CI 在 mandatory medium token 初始化失败，helper 仅 2/31、setup 原生 0/31，失败和清理边界保留于 `docs/validation.md`。
+- [x] 核对所有共享 caller、固定 x/sys 结构和固定 Go 的进程创建路径：受限 token 继承源 handle 访问权限；仅增加 `TOKEN_ADJUST_DEFAULT | TOKEN_ASSIGN_PRIMARY`，分别用于设置完整性级别和 `CreateProcessAsUser`，不增加其他权限、不放松真实身份检查。checkptr 八套纯测试 251 PASS、0 FAIL/SKIP，tagged vet/test-c 退出 0；检查 EXE 未执行且已删除。
+- [ ] 独立审查最小 diff 后提交推送，逐项审计修复后准确新 head 的普通及网络 CI。必须实际越过原失败点并完成全部 31 helper / 31 setup 子例与清理，不能以本机编译或 P10 代替。
+
 ## 文件与职责
 
 本片本机检查记录：明确筛选的八个 pure suite 在普通与 `checkptr=2` 模式各有 251 个 PASS 记录、0 FAIL/SKIP；normal/tagged vet、两份测试 EXE 与 helper/setup CLI 的 compile-only 均退出 0。四个 PowerShell 脚本 AST 和普通开发机立即拒绝、两个 path filter 及 build → helper → setup 顺序已核对。所有 Go 命令使用缓存固定 Go 1.27.4、禁用模块网络访问；tagged embed 仅为忽略目录中的十一份 marker mock，inventory 无效，检查 EXE 从未执行且已删除。独立规格审查发现的 BOOL 返回值宽度及截断 TokenGroups header 转换已最小修正并通过上述纯检查。原生 fixture、真实安装构建、准确新 head 的两组 CI 仍须逐项取得证据，不能从这些本机结果推定通过。

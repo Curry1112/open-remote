@@ -275,7 +275,7 @@ func (p *helperFixtureChild) helperHandle(t *testing.T, helper windows.Handle) u
 func helperFixtureRestrictedToken(t *testing.T, low bool) windows.Token {
 	t.Helper()
 	var original windows.Token
-	if windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_QUERY|windows.TOKEN_DUPLICATE, &original) != nil {
+	if windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_QUERY|windows.TOKEN_DUPLICATE|windows.TOKEN_ADJUST_DEFAULT|windows.TOKEN_ASSIGN_PRIMARY, &original) != nil {
 		t.Fatal("cannot query the fixture source token")
 	}
 	defer original.Close()
