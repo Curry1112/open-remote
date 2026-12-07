@@ -9,6 +9,8 @@ on:
       - 'scripts/build-network-core.ps1'
       - 'scripts/smoke-network-core.ps1'
       - 'scripts/smoke-network-payload.ps1'
+      - 'scripts/build-network-setup.ps1'
+      - 'scripts/smoke-network-setup.ps1'
   pull_request:
     paths:
       - '.github/workflows/network-core.yml'
@@ -16,6 +18,8 @@ on:
       - 'scripts/build-network-core.ps1'
       - 'scripts/smoke-network-core.ps1'
       - 'scripts/smoke-network-payload.ps1'
+      - 'scripts/build-network-setup.ps1'
+      - 'scripts/smoke-network-setup.ps1'
   workflow_dispatch:
 
 permissions:
@@ -55,3 +59,7 @@ jobs:
         run: ./scripts/smoke-network-core.ps1
       - name: Verify protected payload files and ordinary-user boundary
         run: ./scripts/smoke-network-payload.ps1
+      - name: Build fixed embedded network setup and notices
+        run: ./scripts/build-network-setup.ps1
+      - name: Verify protected setup, rollback and uninstall
+        run: ./scripts/smoke-network-setup.ps1

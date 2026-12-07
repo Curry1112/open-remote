@@ -11,7 +11,7 @@
 | 桌面界面 | 设备、审批、设置、组件/网络诊断和审计；经 preload 白名单调用主进程。 | `apps/desktop/renderer` |
 | 公共适配层 | 配置与地址校验、Moonlight 参数、EasyTier/Tailscale 状态解析、加密存储接口。 | `packages/core` |
 | 文件辅助程序 | 固定 croc 库，核对实际清单后传输单文件；本机适配器负责快照、摘要、取消和不覆盖保存。 | `engines/transfer`、`apps/desktop/src/file-engine.ts` |
-| 网络载荷校验 | 只读检查固定机器目录中的对象权限、构建记录和摘要，并持有已检查句柄；尚未接入桌面或提权 helper。 | `engines/network` |
+| 网络载荷与安装工具 | 只读检查固定机器目录中的对象权限、构建记录和摘要；独立嵌入式 setup 已实现，原生验收待 CI，尚未接入桌面或提权 helper。 | `engines/network` |
 | 外部媒体 | Apollo / Sunshine 采集、编码、音频和输入；Moonlight 接收与显示。 | 用户已有的独立进程 |
 | 外部网络 | 复用 EasyTier / Tailscale；可选私有 EasyTier 中继或 Headscale 控制面。 | 已有实例与 `deploy/` 候选配置 |
 
@@ -41,7 +41,9 @@
 
 应用自有 EasyTier 入网仍未实现。其前置构建固定上游源码并移除 Windows 跨实例 NetworkList 清理、隐式防火墙增删及自动网络分类调用；独立 Windows CI 验证实际 TUN 和强制退出，细节见[受控网络核心设计](superpowers/specs/2026-12-07-network-core-design.md)。网络载荷不进入当前安装包；用户级安装目录不能直接充当提权后的可信程序来源。上游 loopback RPC 也缺少本机用户鉴权，可读密钥及修改网络，本片只在一次性 VM 使用它；后续须保护所有管理入口，并完成受保护载荷、窄权限 UAC/helper、凭据通路及共存验收。
 
-独立 Go 校验包的 `OpenInstalled()` 仅接受 Windows Known Folder 下固定的 `Program Files\Open Remote Network`，没有路径参数或环境覆盖。它从卷根逐层持有禁止删除共享的目录句柄，以同一句柄检查所有者、DACL、重解析属性、最终路径及文件摘要；直接子项全部检查，文件仅共享读，拒绝硬链接和子目录。`build.json` 严格限定固定来源与三份文件摘要，产品目录和文件还必须禁用 DACL 继承。调用者用完后须 `Close()`。这项检查不安装或启动核心，也不证明发行者身份；原子创建受保护安装、进程创建和 DLL 搜索规则仍属后续工作。实际权限测试仅在一次性 hosted VM 创建受保护 fixture 和普通账户，范围见[校验器设计](superpowers/specs/2026-12-07-protected-payload-verifier-design.md)；验收状态见[验证记录](validation.md)。
+独立 Go 校验包的 `OpenInstalled()` 仅接受 Windows Known Folder 下固定的 `Program Files\Open Remote Network`，没有路径参数或环境覆盖。它从卷根逐层持有禁止删除共享的目录句柄，以同一句柄检查所有者、DACL、重解析属性、最终路径及文件摘要；直接子项全部检查，文件仅共享读，拒绝硬链接和子目录。`build.json` 严格限定固定来源与三份文件摘要，产品目录和文件还必须禁用 DACL 继承。调用者用完后须 `Close()`。只读校验与普通用户边界已在一次性 hosted VM 通过，范围见[校验器设计](superpowers/specs/2026-12-07-protected-payload-verifier-design.md)和[验证记录](validation.md)。它不启动核心或证明发行者身份。
+
+独立 setup 仅支持已提升管理员的首次 `install` 与精确 `uninstall`，不自动弹 UAC。固定十文件、完整摘要和构建来源内嵌在工具中，拒绝来源/目标覆盖及任何已有安装目录；所有对象创建时即指定 Administrators owner 和受保护 DACL。卸载和错误回滚在任何删除前检查精确成员、对象身份、权限、只读属性和额外数据流，再通过同一 DELETE 句柄移除，不能递归清理未知内容。它不建立服务或操作网络/驱动，与按用户安装的 NSIS 链分开；完整许可构建和原生 setup 测试尚待新提交的 hosted VM 核实，见[安装设计](superpowers/specs/2026-12-07-protected-network-setup-design.md)。工具未签名，正式 UAC/helper、子进程内 DLL 加载约束及应用入网仍属后续工作。
 
 ## 手动剪贴板文本交换
 

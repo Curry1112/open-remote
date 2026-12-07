@@ -16,8 +16,10 @@ import (
 // Payload retains every checked directory and file until Close. CorePath is
 // usable only while those handles remain open.
 type Payload struct {
-	CorePath string
-	files    []*os.File
+	CorePath  string
+	files     []*os.File
+	directory *os.File
+	children  map[string]*os.File
 }
 
 // Close releases every retained handle, including when an earlier close fails.
@@ -29,6 +31,8 @@ func (p *Payload) Close() error {
 		}
 	}
 	p.files = nil
+	p.directory = nil
+	p.children = nil
 	return errors.Join(failures...)
 }
 
@@ -57,7 +61,7 @@ func finalPath(handle windows.Handle) (string, error) {
 	}
 }
 
-func (p *Payload) open(path string, directory, product, volumeRoot bool) (*os.File, error) {
+func (p *Payload) open(path string, directory, product, volumeRoot, remove bool) (*os.File, error) {
 	access := uint32(windows.GENERIC_READ)
 	share := uint32(windows.FILE_SHARE_READ)
 	if directory {
@@ -66,6 +70,10 @@ func (p *Payload) open(path string, directory, product, volumeRoot bool) (*os.Fi
 		if product {
 			access |= windows.FILE_LIST_DIRECTORY
 		}
+	}
+	if product && remove {
+		access |= windows.DELETE
+		share = windows.FILE_SHARE_READ
 	}
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
@@ -77,43 +85,52 @@ func (p *Payload) open(path string, directory, product, volumeRoot bool) (*os.Fi
 	}
 	file := os.NewFile(uintptr(handle), path)
 	p.files = append(p.files, file)
-	var info windows.ByHandleFileInformation
-	if err := windows.GetFileInformationByHandle(handle, &info); err != nil {
-		return nil, fmt.Errorf("read payload object attributes: %w", err)
-	}
-	if info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-		return nil, errors.New("payload object is a reparse point")
-	}
-	if (info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0) != directory {
-		return nil, errors.New("payload object has an unexpected type")
-	}
-	kind, err := windows.GetFileType(handle)
-	if err != nil || kind != windows.FILE_TYPE_DISK {
-		return nil, errors.New("payload object is not a disk object")
-	}
-	if !directory && info.NumberOfLinks != 1 {
-		return nil, errors.New("payload file has multiple or missing links")
-	}
-	resolved, err := finalPath(handle)
-	if err != nil {
-		return nil, err
-	}
-	if !strings.EqualFold(resolved, path) {
-		return nil, errors.New("payload object final path differs from fixed path")
-	}
-	sd, err := windows.GetSecurityInfo(handle, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
-	if err != nil {
-		return nil, fmt.Errorf("read payload security descriptor: %w", err)
-	}
-	if err := checkDescriptor(sd, product, volumeRoot); err != nil {
+	if err := checkPayloadObject(file, directory, product, volumeRoot); err != nil {
 		return nil, err
 	}
 	return file, nil
 }
 
+func checkPayloadObject(file *os.File, directory, product, volumeRoot bool) error {
+	handle := windows.Handle(file.Fd())
+	var info windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(handle, &info); err != nil {
+		return fmt.Errorf("read payload object attributes: %w", err)
+	}
+	if info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+		return errors.New("payload object is a reparse point")
+	}
+	if (info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0) != directory {
+		return errors.New("payload object has an unexpected type")
+	}
+	kind, err := windows.GetFileType(handle)
+	if err != nil || kind != windows.FILE_TYPE_DISK {
+		return errors.New("payload object is not a disk object")
+	}
+	if !directory && info.NumberOfLinks != 1 {
+		return errors.New("payload file has multiple or missing links")
+	}
+	resolved, err := finalPath(handle)
+	if err != nil {
+		return err
+	}
+	if !strings.EqualFold(resolved, file.Name()) {
+		return errors.New("payload object final path differs from fixed path")
+	}
+	sd, err := windows.GetSecurityInfo(handle, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		return fmt.Errorf("read payload security descriptor: %w", err)
+	}
+	return checkDescriptor(sd, product, volumeRoot)
+}
+
 // OpenInstalled checks the fixed machine installation without modifying it.
 // The caller must retain the returned Payload throughout subsequent use.
 func OpenInstalled() (_ *Payload, err error) {
+	return openInstalled(false)
+}
+
+func openAncestors() (_ *Payload, target string, err error) {
 	payload := &Payload{}
 	defer func() {
 		if err != nil {
@@ -122,30 +139,50 @@ func OpenInstalled() (_ *Payload, err error) {
 	}()
 	programFiles, err := windows.KnownFolderPath(windows.FOLDERID_ProgramFilesX64, 0)
 	if err != nil {
-		return nil, fmt.Errorf("locate machine payload directory: %w", err)
+		return nil, "", fmt.Errorf("locate machine payload directory: %w", err)
 	}
 	programFiles, err = localPath(programFiles)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	target := filepath.Join(programFiles, "Open Remote Network")
+	target = filepath.Join(programFiles, "Open Remote Network")
 	current := filepath.VolumeName(target) + `\`
-	if _, err := payload.open(current, true, false, true); err != nil {
-		return nil, err
+	if _, err := payload.open(current, true, false, true, false); err != nil {
+		return nil, "", err
 	}
-	var directory *os.File
 	for _, component := range strings.Split(target[len(current):], `\`) {
 		current = filepath.Join(current, component)
-		directory, err = payload.open(current, true, current == target, false)
-		if err != nil {
-			return nil, err
+		if current == target {
+			break
+		}
+		if _, err := payload.open(current, true, false, false, false); err != nil {
+			return nil, "", err
 		}
 	}
+	return payload, target, nil
+}
+
+func openInstalled(remove bool) (_ *Payload, err error) {
+	payload, target, err := openAncestors()
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, payload.Close())
+		}
+	}()
+	directory, err := payload.open(target, true, true, false, remove)
+	if err != nil {
+		return nil, err
+	}
+	payload.directory = directory
 	names, err := directory.Readdirnames(-1)
 	if err != nil {
 		return nil, fmt.Errorf("enumerate payload directory: %w", err)
 	}
 	files := make(map[string]*os.File, len(names))
+	payload.children = make(map[string]*os.File, len(names))
 	for _, name := range names {
 		if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `\/:`) {
 			return nil, errors.New("payload directory contains an invalid child name")
@@ -160,11 +197,12 @@ func OpenInstalled() (_ *Payload, err error) {
 		if _, duplicate := files[key]; duplicate {
 			return nil, errors.New("payload directory contains ambiguous child names")
 		}
-		file, err := payload.open(filepath.Join(target, name), false, true, false)
+		file, err := payload.open(filepath.Join(target, name), false, true, false, remove)
 		if err != nil {
 			return nil, err
 		}
 		files[key] = file
+		payload.children[name] = file
 	}
 	for _, name := range payloadNames {
 		if files[name] == nil {

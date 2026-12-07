@@ -577,18 +577,12 @@ func TestInstalledFixture(t *testing.T) {
 	})
 }
 
-func ordinaryUserFixture(t *testing.T, f *nativeFixture, programFiles, target, core string) {
+func asOrdinaryFixture(t *testing.T, callback func()) {
 	t.Helper()
 	sid, err := windows.StringToSid(os.Getenv("OPEN_REMOTE_NETWORK_TEST_SID"))
 	if err != nil {
 		t.Fatal("invalid disposable account SID")
 	}
-	sibling := fixtureSibling(t, programFiles)
-	userSDDL := "O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;" + sid.String() + ")"
-	f.directory(sibling, userSDDL)
-	replacement := filepath.Join(sibling, "replacement.exe")
-	f.file(replacement, userSDDL, strings.NewReader("ordinary user replacement fixture\n"))
-
 	user := fixturePointer(t, os.Getenv("OPEN_REMOTE_NETWORK_TEST_USER"))
 	credential := fixturePointer(t, os.Getenv("OPEN_REMOTE_NETWORK_TEST_PASSWORD"))
 	domain := fixturePointer(t, ".")
@@ -637,58 +631,74 @@ func ordinaryUserFixture(t *testing.T, f *nativeFixture, programFiles, target, c
 	if errors.Join(userErr, closeErr) != nil || !effectiveUser.User.Sid.Equals(sid) {
 		t.Fatal("effective fixture identity differs from disposable account")
 	}
-	payload, err := OpenInstalled()
-	if err != nil {
-		t.Fatalf("ordinary user cannot verify trusted fixture: %v", err)
-	}
-	if err := payload.Close(); err != nil {
-		t.Fatalf("cannot release ordinary-user payload locks: %v", err)
-	}
+	callback()
+}
 
-	// A writable and deletable source on the same volume isolates the target ACL
-	// from source-access and cross-volume failures during replacement.
-	handle, err := fixtureOpen(replacement, windows.GENERIC_WRITE|windows.DELETE)
+func ordinaryUserFixture(t *testing.T, f *nativeFixture, programFiles, target, core string) {
+	t.Helper()
+	sid, err := windows.StringToSid(os.Getenv("OPEN_REMOTE_NETWORK_TEST_SID"))
 	if err != nil {
-		t.Fatal("ordinary user replacement source is not writable and deletable")
+		t.Fatal("invalid disposable account SID")
 	}
-	if windows.CloseHandle(handle) != nil {
-		t.Fatal("cannot close replacement source proof handle")
-	}
-	for name, access := range map[string]uint32{"write": windows.GENERIC_WRITE, "write-dac-open": windows.WRITE_DAC} {
-		handle, err := fixtureOpen(core, access)
+	sibling := fixtureSibling(t, programFiles)
+	userSDDL := "O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;" + sid.String() + ")"
+	f.directory(sibling, userSDDL)
+	replacement := filepath.Join(sibling, "replacement.exe")
+	f.file(replacement, userSDDL, strings.NewReader("ordinary user replacement fixture\n"))
+	asOrdinaryFixture(t, func() {
+		payload, err := OpenInstalled()
+		if err != nil {
+			t.Fatalf("ordinary user cannot verify trusted fixture: %v", err)
+		}
+		if err := payload.Close(); err != nil {
+			t.Fatalf("cannot release ordinary-user payload locks: %v", err)
+		}
+
+		// A writable and deletable source on the same volume isolates the target ACL
+		// from source-access and cross-volume failures during replacement.
+		handle, err := fixtureOpen(replacement, windows.GENERIC_WRITE|windows.DELETE)
+		if err != nil {
+			t.Fatal("ordinary user replacement source is not writable and deletable")
+		}
+		if windows.CloseHandle(handle) != nil {
+			t.Fatal("cannot close replacement source proof handle")
+		}
+		for name, access := range map[string]uint32{"write": windows.GENERIC_WRITE, "write-dac-open": windows.WRITE_DAC} {
+			handle, err := fixtureOpen(core, access)
+			if err == nil {
+				windows.CloseHandle(handle)
+			}
+			if !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+				t.Errorf("ordinary-user %s did not fail with ACCESS_DENIED: %v", name, err)
+			}
+		}
+		handle, err = windows.CreateFile(fixturePointer(t, filepath.Join(target, "ordinary-user-created.txt")), windows.GENERIC_WRITE|windows.FILE_READ_ATTRIBUTES, windows.FILE_SHARE_READ, nil, windows.CREATE_NEW, windows.FILE_ATTRIBUTE_NORMAL, 0)
 		if err == nil {
+			f.record(filepath.Join(target, "ordinary-user-created.txt"), handle)
 			windows.CloseHandle(handle)
 		}
 		if !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
-			t.Errorf("ordinary-user %s did not fail with ACCESS_DENIED: %v", name, err)
+			t.Errorf("ordinary-user create did not fail with ACCESS_DENIED: %v", err)
 		}
-	}
-	handle, err = windows.CreateFile(fixturePointer(t, filepath.Join(target, "ordinary-user-created.txt")), windows.GENERIC_WRITE|windows.FILE_READ_ATTRIBUTES, windows.FILE_SHARE_READ, nil, windows.CREATE_NEW, windows.FILE_ATTRIBUTE_NORMAL, 0)
-	if err == nil {
-		f.record(filepath.Join(target, "ordinary-user-created.txt"), handle)
-		windows.CloseHandle(handle)
-	}
-	if !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
-		t.Errorf("ordinary-user create did not fail with ACCESS_DENIED: %v", err)
-	}
-	dacl, _, err := fixtureAttributes(t, fixtureSDDL).SecurityDescriptor.DACL()
-	if err != nil {
-		t.Fatal("cannot prepare fixture DACL attack")
-	}
-	for name, attempt := range map[string]func() error{
-		"replace": func() error {
-			return windows.MoveFileEx(fixturePointer(t, replacement), fixturePointer(t, core), windows.MOVEFILE_REPLACE_EXISTING)
-		},
-		"rename": func() error {
-			return windows.MoveFileEx(fixturePointer(t, core), fixturePointer(t, core+".renamed"), 0)
-		},
-		"delete": func() error { return windows.DeleteFile(fixturePointer(t, core)) },
-		"write-dac": func() error {
-			return windows.SetNamedSecurityInfo(core, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil)
-		},
-	} {
-		if err := attempt(); !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
-			t.Errorf("ordinary-user %s did not fail with ACCESS_DENIED: %v", name, err)
+		dacl, _, err := fixtureAttributes(t, fixtureSDDL).SecurityDescriptor.DACL()
+		if err != nil {
+			t.Fatal("cannot prepare fixture DACL attack")
 		}
-	}
+		for name, attempt := range map[string]func() error{
+			"replace": func() error {
+				return windows.MoveFileEx(fixturePointer(t, replacement), fixturePointer(t, core), windows.MOVEFILE_REPLACE_EXISTING)
+			},
+			"rename": func() error {
+				return windows.MoveFileEx(fixturePointer(t, core), fixturePointer(t, core+".renamed"), 0)
+			},
+			"delete": func() error { return windows.DeleteFile(fixturePointer(t, core)) },
+			"write-dac": func() error {
+				return windows.SetNamedSecurityInfo(core, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil)
+			},
+		} {
+			if err := attempt(); !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+				t.Errorf("ordinary-user %s did not fail with ACCESS_DENIED: %v", name, err)
+			}
+		}
+	})
 }

@@ -1,6 +1,6 @@
 # 上游许可与来源说明
 
-核查日期：2026-12-06。本仓库已有 TypeScript、Electron/React 桌面和 Node.js 管理服务；本机已生成开发用 Windows 安装包。以下按实际 npm 锁文件、打包边界和外部调用区分第三方组件，**不是完整的传递依赖清单、驱动审计或最终发行许可包**。
+核查日期：2026-12-07。本仓库已有 TypeScript、Electron/React 桌面和 Node.js 管理服务；本机已生成开发用 Windows 安装包。以下按实际 npm 锁文件、打包边界和外部调用区分第三方组件，**不是完整的传递依赖清单、驱动审计或最终发行许可包**。
 
 本项目自有代码采用根目录 [LICENSE](LICENSE) 的 GPL-3.0-only。依赖和独立上游保留各自许可证；本项目的许可声明不改变其版权、商标或附加组件条款。
 
@@ -27,6 +27,12 @@
 ### 随包文件辅助程序
 
 `open-remote-transfer` 由本仓库 `engines/transfer` 构建，使用 MIT 许可 [croc v11.6.9](https://github.com/schollz/croc/blob/923570223fa77a3780be354bba73c53c928d9347/LICENSE)。Go 模块及精确校验由该目录 `go.mod` / `go.sum` 固定；构建标签 `croc_no_tailcat` 禁用 Tailcat。构建脚本为实际编译的模块复制完整 LICENSE/NOTICE 及 Go 标准库许可到 `resources/engines/THIRD_PARTY_LICENSES.txt`，与辅助程序一起打包。自有辅助程序保持 GPL-3.0-only，上游和依赖保持原许可；对应源码及构建入口随此仓库提供。该材料仍不能代替完整安装包/驱动发行审计。
+
+### 独立网络 setup 验证
+
+开发中的 `engines/network` setup 与桌面安装包分开，仅在一次性 hosted VM 构建和测试，不上传其 EXE、网络核心或 DLL。构建入口 `scripts/build-network-setup.ps1` 要求同轮实际 core/CLI 与固定来源摘要一致，并内嵌根 GPL、EasyTier 根 LGPL、Wintun SDK 许可、完整第三方材料、补丁及 `SOURCE.txt`；清单不从目标机器目录取得删除授权。它不代表最终发行物已获法律或签名审计。
+
+许可收集依据真实 Cargo `compiler-artifact` 及精确 metadata 包路径，保留实际模块完整 LICENSE/COPYING/NOTICE/COPYRIGHT 和嵌入代码的独立许可；另补固定 Rust 1.95.0 sysroot 声明、compiler-builtins/libm 完整许可、本 Go toolchain 与 x/sys 的 LICENSE/PATENTS。sysroot HTML 属保守来源报告，不能当作某个 PE 的精确链接闭包。预编译 Wintun 使用[官方 0.14.1 SDK ZIP](https://www.wintun.net/builds/wintun-0.14.1.zip)中匹配已固定 DLL 字节的原始 `LICENSE.txt`，不能以 Rust wrapper 许可或当前网站文本代替。上述完整构建及内嵌材料仍待本片新提交 CI 实际验证；固定来源与摘要见[安装规格](docs/superpowers/specs/2026-12-07-protected-network-setup-design.md)。
 
 当前 Windows 安装包不捆绑下列媒体引擎、网络核心或虚拟驱动，不自动下载、升级、改动上游代码或切换已有网络账户。桌面只调用用户已安装的 CLI、读取状态或打开本机主机设置。固定版本是兼容基线/调研记录，不表示这些版本已完成本产品双端实测。
 
