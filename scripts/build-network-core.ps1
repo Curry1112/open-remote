@@ -24,13 +24,13 @@ if ($LASTEXITCODE -ne 0 -or $sourceStatus) {
 }
 $patchStat = @(& git -C $sourcePath apply --numstat -- $patchPath)
 if ($LASTEXITCODE -ne 0) { throw 'Could not inspect the network core patch.' }
-$expectedPaths = @('easytier/locales/app.yml', 'easytier/src/common/network.rs', 'easytier/src/core.rs', 'easytier/src/instance/virtual_nic.rs', 'easytier/src/tunnel/fake_tcp/netfilter/mod.rs')
+$expectedPaths = @('easytier/Cargo.toml', 'easytier/locales/app.yml', 'easytier/src/common/network.rs', 'easytier/src/core.rs', 'easytier/src/easytier-core.rs', 'easytier/src/instance/virtual_nic.rs', 'easytier/src/tunnel/fake_tcp/netfilter/mod.rs')
 $patchPaths = @($patchStat | ForEach-Object {
     if ($_ -cnotmatch '^[0-9]+\t[0-9]+\t(.+)$') { throw 'Network core patch must only contain source text changes.' }
     $Matches[1]
 } | Sort-Object)
 if ($patchPaths.Count -ne $expectedPaths.Count -or ($patchPaths -join "`n") -cne ($expectedPaths -join "`n")) {
-    throw 'Network core patch must only change the five reviewed source files.'
+    throw 'Network core patch must only change the seven reviewed source files.'
 }
 & git -C $sourcePath apply --check -- $patchPath
 if ($LASTEXITCODE -ne 0) { throw 'Network core patch does not apply to the pinned source.' }

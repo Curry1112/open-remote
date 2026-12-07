@@ -19,6 +19,8 @@ $script:coreOutput = $null
 $script:coreError = $null
 $machine = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine', 'Registry64')
 $sentinelPaths = [Collections.Generic.List[string]]::new()
+$dllDirectories = [Collections.Generic.List[string]]::new()
+$dllFiles = [Collections.Generic.List[object]]::new()
 
 function Require([bool] $Condition, [string] $Label) {
     if (-not $Condition) { $script:stage = $Label; throw 'Network core condition failed.' }
@@ -128,7 +130,7 @@ function New-CoreProcess([string] $Name, [string[]] $Arguments) {
     $info.RedirectStandardOutput = $true
     $info.RedirectStandardError = $true
     foreach ($name in @($info.Environment.Keys)) {
-        if ($name.StartsWith('ET_') -or $name -in @('RUST_LOG', 'RUST_BACKTRACE')) { $info.Environment.Remove($name) | Out-Null }
+        if ($name.StartsWith('ET_', [StringComparison]::OrdinalIgnoreCase) -or $name -in @('RUST_LOG', 'RUST_BACKTRACE')) { $info.Environment.Remove($name) | Out-Null }
     }
     foreach ($argument in $Arguments) { $info.ArgumentList.Add($argument) }
     $process = [Diagnostics.Process]::new()
@@ -299,11 +301,138 @@ disable_udp_hole_punching = true
         Unchanged $baseline (Snapshot)
         $checks.Add("round ${round}: owned process, hidden adapter, IP, routes and TCP listeners removed; unrelated configuration and sentinels preserved")
     }
+
+    $script:stage = 'prepare DLL search fixtures after successful real TUN controls'
+    $systemDirectory = [Environment]::SystemDirectory
+    Require (-not (Test-Path -LiteralPath (Join-Path $systemDirectory 'wintun.dll'))) 'System32 has no Wintun that could satisfy the negative probes'
+    $wintunPath = Join-Path $payloadPath 'wintun.dll'
+    $signature = Get-AuthenticodeSignature -LiteralPath $wintunPath
+    Require ($signature.Status -eq 'Valid' -and $null -ne $signature.SignerCertificate -and
+        $signature.SignerCertificate.Subject -match '(?:^|,\s*)CN=WireGuard LLC(?:,|$)') 'negative probes use the real signed Wintun from the successful controls'
+    $dllLocal = (Resolve-Path -LiteralPath (Join-Path $repoPath 'local')).Path
+    $dllPrefix = $dllLocal.TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
+    $dllRoot = [IO.Path]::GetFullPath((Join-Path $dllLocal 'network-dll-search'))
+    Require ($dllRoot.StartsWith($dllPrefix, [StringComparison]::OrdinalIgnoreCase)) 'DLL search fixture root stays inside workspace local'
+    Require (-not (Test-Path -LiteralPath $dllRoot)) 'DLL search fixture root must not already exist'
+    $dllCoreDirectory = Join-Path $dllRoot 'core'
+    $dllDirectory = Join-Path $dllRoot 'dll'
+    $dllEmptyDirectory = Join-Path $dllRoot 'empty'
+    foreach ($path in @($dllRoot, $dllCoreDirectory, $dllDirectory, $dllEmptyDirectory)) {
+        $null = New-Item -Path $path -ItemType Directory
+        $dllDirectories.Add($path)
+    }
+    foreach ($entry in @(
+        @{ Name = 'easytier-core.exe'; Directory = $dllCoreDirectory },
+        @{ Name = 'wintun.dll'; Directory = $dllDirectory }
+    )) {
+        $path = Join-Path $entry.Directory $entry.Name
+        [IO.File]::Copy((Join-Path $payloadPath $entry.Name), $path, $false)
+        $dllFiles.Add(@{ Path = $path; Hash = $manifest.files[$entry.Name] })
+        Require ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $manifest.files[$entry.Name]) 'DLL search fixture bytes match the actual build'
+    }
+
+    $siblingDllPath = Join-Path $dllCoreDirectory 'wintun.dll'
+    foreach ($probe in @('CWD-only', 'PATH-only')) {
+        Require (-not (Test-Path -LiteralPath $siblingDllPath)) 'probe executable directory starts without Wintun'
+        foreach ($siblingDll in @($true, $false)) {
+            $probeKind = if ($siblingDll) { 'sibling-DLL positive control' } else { 'outside-DLL refusal' }
+            $script:stage = "$probe $probeKind"
+            if ($siblingDll) {
+                [IO.File]::Copy($wintunPath, $siblingDllPath, $false)
+                $siblingEntry = @{ Path = $siblingDllPath; Hash = $manifest.files['wintun.dll'] }
+                $dllFiles.Add($siblingEntry)
+                Require ((Get-FileHash -LiteralPath $siblingDllPath -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $siblingEntry.Hash) 'positive control sibling DLL matches the actual Wintun'
+            } else {
+                Require (-not (Test-Path -LiteralPath $siblingDllPath)) 'negative probe executable directory has no Wintun'
+            }
+            $script:core = New-CoreProcess 'easytier-core.exe' @('--config-file', '-', '--disable-rpc', '--console-log-level', 'error', '--file-log-level', 'off')
+            $script:core.StartInfo.FileName = Join-Path $dllCoreDirectory 'easytier-core.exe'
+            $script:core.StartInfo.WorkingDirectory = if ($probe -eq 'CWD-only') { $dllDirectory } else { $dllEmptyDirectory }
+            $script:core.StartInfo.Environment['PATH'] = if ($probe -eq 'CWD-only') { $systemDirectory } else { "$dllDirectory;$systemDirectory" }
+            $probePid = $null
+            try {
+                $null = $script:core.Start()
+                $probePid = $script:core.Id
+                $script:coreOutput = $script:core.StandardOutput.ReadToEndAsync()
+                $script:coreError = $script:core.StandardError.ReadToEndAsync()
+                $script:core.StandardInput.Write($configuration)
+                $script:core.StandardInput.Close()
+                if ($siblingDll) {
+                    Wait-Condition "$probe identical CWD and PATH allow the sibling-DLL control to create a real TUN" {
+                        Require (-not $script:core.HasExited) 'sibling-DLL positive control stays running'
+                        $adapters = @(Get-NetAdapter -IncludeHidden | Where-Object Name -EQ $deviceName)
+                        if ($adapters.Count -ne 1) { return $false }
+                        $index = $adapters[0].ifIndex
+                        return @(Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.InterfaceIndex -eq $index -and $_.IPAddress -eq $address -and $_.PrefixLength -eq 30 }).Count -eq 1 -and
+                            @(Get-NetRoute -AddressFamily IPv4 | Where-Object { $_.InterfaceIndex -eq $index -and $_.DestinationPrefix -eq '10.254.231.0/30' }).Count -eq 1
+                    }
+                    $probeIndex = @(Get-NetAdapter -IncludeHidden | Where-Object Name -EQ $deviceName)[0].ifIndex
+                    Require (@(Get-NetTCPConnection -State Listen | Where-Object OwningProcess -EQ $probePid).Count -eq 0) 'sibling-DLL positive control has no TCP listeners'
+                    Unchanged $baseline (Snapshot $probeIndex)
+                    Require (-not $script:core.HasExited) 'sibling-DLL positive control remains live through all checks'
+                } else {
+                    Require ($script:core.WaitForExit(10000)) "$probe core exits instead of loading Wintun and staying active"
+                    $output = $script:coreOutput.GetAwaiter().GetResult() + $script:coreError.GetAwaiter().GetResult()
+                    Require ($script:core.ExitCode -eq 1 -and $output.Contains('some instances stopped with errors')) "$probe reaches the fixed instance failure path"
+                }
+            } finally {
+                $probeStage = $script:stage
+                if ($null -ne $probePid) {
+                    Stop-Core
+                    Wait-Condition "$probe $probeKind leaves no adapter IP subnet route or listener" {
+                        return @(Get-NetAdapter -IncludeHidden | Where-Object Name -EQ $deviceName).Count -eq 0 -and
+                            @(Get-NetIPAddress | Where-Object IPAddress -EQ $address).Count -eq 0 -and
+                            @(Get-NetRoute -AddressFamily IPv4 | Where-Object DestinationPrefix -EQ '10.254.231.0/30').Count -eq 0 -and
+                            @(Get-NetTCPConnection -State Listen | Where-Object OwningProcess -EQ $probePid).Count -eq 0
+                    }
+                } else {
+                    $script:core.Dispose()
+                    $script:core = $null
+                }
+                $script:stage = $probeStage
+            }
+            Unchanged $baseline (Snapshot)
+            $checks.Add("${probe}: $probeKind passes with identical CWD and PATH; owned network state removed and unrelated configuration preserved")
+            if ($siblingDll) {
+                $item = Get-Item -LiteralPath $siblingDllPath -Force
+                Require (-not $item.PSIsContainer -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0 -and
+                    (Resolve-Path -LiteralPath $siblingDllPath).Path.Equals($siblingDllPath, [StringComparison]::OrdinalIgnoreCase) -and
+                    $siblingDllPath.StartsWith($dllPrefix, [StringComparison]::OrdinalIgnoreCase) -and
+                    (Get-FileHash -LiteralPath $siblingDllPath -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $siblingEntry.Hash) 'positive control sibling DLL retains its recorded type path and bytes before removal'
+                Remove-Item -LiteralPath $siblingDllPath
+                $null = $dllFiles.Remove($siblingEntry)
+            }
+        }
+    }
 } catch {
     $failed = $true
     [Console]::Error.WriteLine("Network core smoke failed at check: $script:stage")
 } finally {
     try { Stop-Core } catch { $failed = $true; [Console]::Error.WriteLine('Could not stop the owned core during cleanup.') }
+    try {
+        foreach ($path in $dllDirectories) {
+            $item = Get-Item -LiteralPath $path -Force
+            Require ($item.PSIsContainer -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0 -and
+                (Resolve-Path -LiteralPath $path).Path.Equals($path, [StringComparison]::OrdinalIgnoreCase) -and
+                $path.StartsWith($dllPrefix, [StringComparison]::OrdinalIgnoreCase)) 'owned DLL search directory remains a plain workspace-local directory'
+            $expected = @($dllDirectories | Where-Object { (Split-Path -Parent $_) -eq $path }) + @($dllFiles | ForEach-Object { $_.Path } | Where-Object { (Split-Path -Parent $_) -eq $path })
+            $actual = @(Get-ChildItem -LiteralPath $path -Force | ForEach-Object FullName)
+            Require ((($actual | Sort-Object) -join "`n") -ceq (($expected | Sort-Object) -join "`n")) 'owned DLL search directory has only its recorded fixture members'
+        }
+        foreach ($entry in $dllFiles) {
+            $item = Get-Item -LiteralPath $entry.Path -Force
+            Require (-not $item.PSIsContainer -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0 -and
+                (Resolve-Path -LiteralPath $entry.Path).Path.Equals($entry.Path, [StringComparison]::OrdinalIgnoreCase) -and
+                $entry.Path.StartsWith($dllPrefix, [StringComparison]::OrdinalIgnoreCase) -and
+                (Get-FileHash -LiteralPath $entry.Path -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $entry.Hash) 'owned DLL search file retains its recorded type path and bytes'
+        }
+        foreach ($entry in $dllFiles) { Remove-Item -LiteralPath $entry.Path }
+        for ($index = $dllDirectories.Count - 1; $index -ge 0; $index--) { [IO.Directory]::Delete($dllDirectories[$index], $false) }
+        if ($dllDirectories.Count -ne 0) { $checks.Add('exact DLL search fixture files and empty directories removed') }
+    } catch {
+        $failed = $true
+        [Console]::Error.WriteLine('Could not verify and remove the exact owned DLL search fixtures; unknown or changed content was preserved.')
+    }
     foreach ($path in $sentinelPaths) {
         try { $machine.DeleteSubKey($path, $true) } catch { $failed = $true; [Console]::Error.WriteLine('Could not remove an exact owned registry sentinel.') }
     }

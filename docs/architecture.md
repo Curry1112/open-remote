@@ -43,7 +43,9 @@
 
 独立 Go 校验包的 `OpenInstalled()` 仅接受 Windows Known Folder 下固定的 `Program Files\Open Remote Network`，没有路径参数或环境覆盖。它从卷根逐层持有禁止删除共享的目录句柄，以同一句柄检查所有者、DACL、重解析属性、最终路径及文件摘要；直接子项全部检查，文件仅共享读，拒绝硬链接和子目录。`build.json` 严格限定固定来源与三份文件摘要，产品目录和文件还必须禁用 DACL 继承。调用者用完后须 `Close()`。只读校验与普通用户边界已在一次性 hosted VM 通过，范围见[校验器设计](superpowers/specs/2026-12-07-protected-payload-verifier-design.md)和[验证记录](validation.md)。它不启动核心或证明发行者身份。
 
-独立 setup 仅支持已提升管理员的首次 `install` 与精确 `uninstall`，不自动弹 UAC。固定十文件、完整摘要和构建来源内嵌在工具中，拒绝来源/目标覆盖及任何已有安装目录；所有对象创建时即指定 Administrators owner 和受保护 DACL。卸载和错误回滚在任何删除前检查精确成员、对象身份、权限、只读属性和额外数据流，再通过同一 DELETE 句柄移除，不能递归清理未知内容。它不建立服务或操作网络/驱动，与按用户安装的 NSIS 链分开；完整许可构建和原生 setup 测试尚待新提交的 hosted VM 核实，见[安装设计](superpowers/specs/2026-12-07-protected-network-setup-design.md)。工具未签名，正式 UAC/helper、子进程内 DLL 加载约束及应用入网仍属后续工作。
+独立 setup 仅支持已提升管理员的首次 `install` 与精确 `uninstall`，不自动弹 UAC。固定十文件、完整摘要和构建来源内嵌在工具中，拒绝来源/目标覆盖及任何已有安装目录；所有对象创建时即指定 Administrators owner 和受保护 DACL。卸载和错误回滚在任何删除前检查精确成员、对象身份、权限、只读属性和额外数据流，再通过同一 DELETE 句柄移除，不能递归清理未知内容。它不建立服务或操作网络/驱动，与按用户安装的 NSIS 链分开；完整许可构建和原生 setup 测试尚待新提交的 hosted VM 核实，见[安装设计](superpowers/specs/2026-12-07-protected-network-setup-design.md)。工具未签名，正式 UAC/helper、子进程 DLL 加载实测及应用入网仍属后续工作。
+
+核心 DLL 搜索补丁在同步入口、Tokio runtime 创建前调用 `SetDefaultDllDirectories`，成功后仅将程序目录与 System32 用于后续默认目录搜索，失败直接退出；不改 CLI。一次性 VM 将保留三轮真实 TUN，并用程序目录缺 Wintun、有效 DLL 仅在 CWD 或 PATH 的两项负测检查回退拒绝；当前尚待该提交的实际 CI。此策略不涵盖 main 前的初始导入、已加载模块或显式路径，也不禁用 WinDivert 驱动；受保护目录校验、认证 IPC、固定配置和子环境仍须由后续 helper 完成，见[子进程 DLL 设计](superpowers/specs/2026-12-07-child-dll-search-design.md)。
 
 ## 手动剪贴板文本交换
 

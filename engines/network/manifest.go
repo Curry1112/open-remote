@@ -10,7 +10,7 @@ import (
 const (
 	manifestLimit  = 16 * 1024
 	upstreamCommit = "8428a89d2dabc94c97d370ec607c6ca142473626"
-	patchSHA256    = "95ccdb796015966f29f092d1ae513b01fe83e6e36eb6206c19dcde5c688f00de"
+	patchSHA256    = "284e1600846d293c932bb32364eaa21d00c53fe1de4e3cf0bdf55e8cabad9098"
 	protocSHA256   = "d7a207fb6eec0e4b1b6613be3b7d11905375b6fd1147a071116eb8e9f24ac53b"
 	wintunSHA256   = "e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce"
 )

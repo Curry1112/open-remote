@@ -1,3 +1,15 @@
+diff --git a/easytier/Cargo.toml b/easytier/Cargo.toml
+index 4b64554..405697d 100644
+--- a/easytier/Cargo.toml
++++ b/easytier/Cargo.toml
+@@ -290,6 +290,7 @@ windows = { version = "0.62.2", features = [
+     "Win32_System_Variant",
+     "Win32_Networking_WinSock",
+     "Win32_System_IO",
++    "Win32_System_LibraryLoader",
+ ] }
+ encoding = "0.2"
+ winreg = "0.52"
 diff --git a/easytier/locales/app.yml b/easytier/locales/app.yml
 index 710bb4a..630ac08 100644
 --- a/easytier/locales/app.yml
@@ -105,6 +117,40 @@ index 8587513..bd5e814 100644
      #[test]
      fn test_parse_listeners() {
          type IpSchemeMap = fn(&IpScheme) -> String;
+diff --git a/easytier/src/easytier-core.rs b/easytier/src/easytier-core.rs
+index 03cf30b..1acea71 100644
+--- a/easytier/src/easytier-core.rs
++++ b/easytier/src/easytier-core.rs
+@@ -23,7 +23,28 @@ pub static malloc_conf: &[u8] = b"retain:false\0";
+ 
+ rust_i18n::i18n!("locales", fallback = "en");
+ 
++fn main() -> std::process::ExitCode {
++    #[cfg(target_os = "windows")]
++    {
++        use windows::Win32::System::LibraryLoader::{
++            LOAD_LIBRARY_SEARCH_APPLICATION_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32,
++            SetDefaultDllDirectories,
++        };
++        if unsafe {
++            SetDefaultDllDirectories(
++                LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32,
++            )
++        }
++        .is_err()
++        {
++            eprintln!("Windows DLL search policy initialization failed.");
++            return std::process::ExitCode::FAILURE;
++        }
++    }
++    run()
++}
++
+ #[tokio::main(flavor = "current_thread")]
+-async fn main() -> std::process::ExitCode {
++async fn run() -> std::process::ExitCode {
+     core::main().await
+ }
 diff --git a/easytier/src/instance/virtual_nic.rs b/easytier/src/instance/virtual_nic.rs
 index 1faa1fd..25cdb09 100644
 --- a/easytier/src/instance/virtual_nic.rs

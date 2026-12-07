@@ -44,6 +44,8 @@ jobs:
         with:
           go-version-file: engines/network/go.mod
           cache-dependency-path: engines/network/go.sum
+      - name: Verify patch bindings before the core build
+        run: go -C engines/network test -mod=readonly -run '^TestPatchBindings$' -count=1 -v
       - name: Verify native fixture descriptor before the core build
         run: go -C engines/network test -mod=readonly -run '^TestFixtureDescriptor$' -count=1 -v
         env:
