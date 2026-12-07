@@ -308,6 +308,13 @@ try {
             Assert-PackagePath $packageRoot $licensePath
             $files.Add($licensePath)
         }
+        if ($packageId -ceq 'git+https://github.com/EasyTier/rust-tun#tun-easytier@1.1.1') {
+            $embeddedNotice = Join-Path $packageRoot 'src/lib.rs'
+            if ((Get-ByteHash (Read-RequiredFile $embeddedNotice)) -cne 'c3c2223a667b9d7c06bec63cb803eb019da320a8fae3c817ee7f711355daa3e3') {
+                throw 'The pinned rust-tun embedded WTFPL notice differs.'
+            }
+            $files.Add($embeddedNotice)
+        }
         foreach ($path in $files) {
             Add-NoticeFile $path ("Cargo $packageId / " + [IO.Path]::GetRelativePath($packageRoot, $path).Replace('\', '/'))
         }

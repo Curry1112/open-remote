@@ -32,7 +32,7 @@
 
 开发中的 `engines/network` setup 与桌面安装包分开，仅在一次性 hosted VM 构建和测试，不上传其 EXE、网络核心或 DLL。构建入口 `scripts/build-network-setup.ps1` 要求同轮实际 core/CLI 与固定来源摘要一致，并内嵌根 GPL、EasyTier 根 LGPL、Wintun SDK 许可、完整第三方材料、补丁及 `SOURCE.txt`；清单不从目标机器目录取得删除授权。它不代表最终发行物已获法律或签名审计。
 
-许可收集依据真实 Cargo `compiler-artifact` 及精确 metadata 包路径，保留实际模块完整 LICENSE/COPYING/NOTICE/COPYRIGHT 和嵌入代码的独立许可；另补固定 Rust 1.95.0 sysroot 声明、compiler-builtins/libm 完整许可、本 Go toolchain 与 x/sys 的 LICENSE/PATENTS。sysroot HTML 属保守来源报告，不能当作某个 PE 的精确链接闭包。预编译 Wintun 使用[官方 0.14.1 SDK ZIP](https://www.wintun.net/builds/wintun-0.14.1.zip)中匹配已固定 DLL 字节的原始 `LICENSE.txt`，不能以 Rust wrapper 许可或当前网站文本代替。上述完整构建及内嵌材料仍待本片新提交 CI 实际验证；固定来源与摘要见[安装规格](docs/superpowers/specs/2026-12-07-protected-network-setup-design.md)。
+许可收集依据真实 Cargo `compiler-artifact` 及精确 metadata 包路径，保留实际模块完整 LICENSE/COPYING/NOTICE/COPYRIGHT 和嵌入代码的独立许可；固定 rust-tun 的完整 WTFPL v2 和原归属位于其 `src/lib.rs`，按精确包身份与摘要补收原始全文。另补固定 Rust 1.95.0 sysroot 声明、compiler-builtins/libm 完整许可、本 Go toolchain 与 x/sys 的 LICENSE/PATENTS。sysroot HTML 属保守来源报告，不能当作某个 PE 的精确链接闭包。预编译 Wintun 使用[官方 0.14.1 SDK ZIP](https://www.wintun.net/builds/wintun-0.14.1.zip)中匹配已固定 DLL 字节的原始 `LICENSE.txt`，不能以 Rust wrapper 许可或当前网站文本代替。上述完整构建及内嵌材料仍待本片新提交 CI 实际验证；固定来源与摘要见[安装规格](docs/superpowers/specs/2026-12-07-protected-network-setup-design.md)。
 
 当前 Windows 安装包不捆绑下列媒体引擎、网络核心或虚拟驱动，不自动下载、升级、改动上游代码或切换已有网络账户。桌面只调用用户已安装的 CLI、读取状态或打开本机主机设置。固定版本是兼容基线/调研记录，不表示这些版本已完成本产品双端实测。
 

@@ -31,6 +31,8 @@ Rust sysroot 的 std/core/compiler-builtins 不在 compiler-artifact 中，另�
 
 独立 `cargo metadata --manifest-path` 会把缓存 registry/Git package 重分类为 path source，不能将其 `id` / `source` 当原来源。以实际 compiler-artifact 的 package ID 记录来源，按精确 manifest 路径、包名、版本匹配 metadata。Cargo 的 `PackageIdSpec` 保留 Git URL/ref 而省略 precise commit，因此只允许固定上游 Cargo.lock 的七个明确 Git origin/ref→commit 映射，并检查实际 workspace HEAD；不接受未知来源/ref，不自行解析 TOML 或推断提交。
 
+`df9d447` 的[实际 CI 47725147760](https://github.com/Curry1112/open-remote/actions/runs/47725147760)通过 core/TUN/payload，但在完整许可收集时拒绝缺少命名 notice 的 `tun-easytier@1.1.1`，setup 原生步骤跳过。固定 rust-tun commit `12378839e7985283df0e4fb536b7137230356db5` 的 `src/lib.rs` 前十三行包含完整 WTFPL v2 及原归属；仅为该精确 artifact 包补收整份原始文件，要求 SHA256 `c3c2223a667b9d7c06bec63cb803eb019da320a8fae3c817ee7f711355daa3e3`。仍先核对 Git workspace commit，再由原有收集链记录实际路径与摘要；其他未知包缺材料继续拒绝，不以 SPDX 字符串代替全文。修复后的完整构建和 setup 原生行为仍须准确提交的 hosted CI 验证。
+
 Wintun 取官方 https://www.wintun.net/builds/wintun-0.14.1.zip，archive SHA256 `07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51`。以 ZIP stream 读取 `wintun/bin/amd64/wintun.dll` 与 `wintun/LICENSE.txt`；DLL 必须等于既有 `e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce`，LICENSE SHA256 必须为 `183adac21e7d96c508c8fd34d394b7b6708bc81564ad1bad61ab66143a008cd2`。不使用当前网站 COPYING 或 Rust wrapper MIT 代替预编译 SDK 条款。
 
 `SOURCE.txt` 记录本项目构建 commit、上游 commit、补丁/工具 hash、公开对应源码 URL 和本仓库构建脚本位置；补丁完整随附。不声称可逐字节复现，也不将这些材料当作最终发行审计。
