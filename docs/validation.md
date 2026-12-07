@@ -1,6 +1,6 @@
 # 验证记录与验收边界
 
-核对日期：**2026-12-07**；本页时间均为北京时间（Asia/Shanghai）。本页区分既有串流环境的历史证据、Open Remote 的代码与构建验证，以及仍需真实设备完成的产品验收。历史环境曾经可用，不等于新产品已经完成双端或异地验收。
+核对日期：**2026-12-08**；本页时间均为北京时间（Asia/Shanghai）。本页区分既有串流环境的历史证据、Open Remote 的代码与构建验证，以及仍需真实设备完成的产品验收。历史环境曾经可用，不等于新产品已经完成双端或异地验收。
 
 ## 证据来源与保护范围
 
@@ -23,6 +23,7 @@
 | P12 | [f32f1a7 网络 CI 47802009713](https://github.com/Curry1112/open-remote/actions/runs/47802009713) | 与 P11 同一准确 head，attempt 1，终态失败。2948 行全文、最终 API 和实际 checkout 同树已独立核对。notice 26、Rust 精确 1、PE 2、network 15、helper checkptr 159 PASS（三顶层 + 156 子例）、未筛选 payload 271 PASS（十顶层 + 261 子例，含 18 个 Installed 子例及 ordinary-user）通过。helper 初始化受限 medium token 时无法设置完整性级别，**仅 2/31 必跑子例通过，其余 29 未到；setup step skipped，原生 0/31**。网络和 payload 有显式清理记录，helper exact-cleanup 与成功 marker 均缺失，不能宣称 helper/setup 全部清理通过；外部 setup EXE 按设计保留但后续步骤未执行。网络 artifact 为 0。 |
 | P13 | [34bdef9 普通 CI 47809200487](https://github.com/Curry1112/open-remote/actions/runs/47809200487) | 准确 head `34bdef9446e0ad062e831760b1c5e17a28a588e3`，attempt 1，三个任务于北京时间 2026-12-07 19:29:03 全部成功。1481 行完整日志和最终 API 已核对：fresh TypeScript 108 PASS、relay 5 组及容器/服务清理、Windows 桌面 15、文件 5、安装态 16、生命周期 8 和 NSIS/上传通过；transfer Go 为 cached。完整依赖安装仍 8 项 moderate，生产 audit 为 0。应用、卸载器和安装器均未签名；桌面产物不含网络载荷，弹窗和媒体入口仍为受控 fixture。 |
 | P14 | [34bdef9 网络 CI 47809200530](https://github.com/Curry1112/open-remote/actions/runs/47809200530) | 与 P13 同一准确 head，attempt 1，唯一任务在北京时间 2026-12-07 20:12:32 以失败结束，耗时 51m30s。3013 行全文与终态 API 已独立核对；notice 26、helper checkptr 159、Rust 精确 1、PE 2、network 15、未筛选 payload 271 PASS 和十一文件 setup 构建通过。helper **31 项全部运行，25 PASS、6 FAIL、0 SKIP**；失败项为 ordinary-helper-denied、wrong-server-pid、pipe-name-squatted、connect-cancel-drained、restricted-medium-no-create-instance、exact-cleanup。真实 restricted-medium 身份/往返、WRITE_DAC/WRITE_OWNER 拒绝、低完整性写入拒绝和 OWNER RIGHTS 检查通过，已越过 P12 初始化失败点。后续 setup step skipped，原生 **0/31**；网络 artifact 为 0。 |
+| P15 | [当前 head 普通 CI 47868517168](https://github.com/Curry1112/open-remote/actions/runs/47868517168) | 准确 head `6ff18b21f643779fbcbbfe54ede2c806cce72723`，三个任务于北京时间 2026-12-08 00:44 完成并全部成功。fresh JavaScript 108 项、relay 容器文件传输 5 组、生产依赖审计 0 项；Windows 桌面/文件检查、NSIS 构建及安装态 16 项和生命周期 8 项通过。Windows ZIP artifact [16082376959](https://github.com/Curry1112/open-remote/actions/runs/47868517168/artifacts/16082376959) 为 127,828,190 字节，SHA256 `1cc18e34dc611fe61d5bb23504939e06b739568c3f2ee743c41aba452523a963`。安装器与应用未签名，artifact 不包含网络载荷；媒体入口仍为受控 fixture，不证明真实 Moonlight 串流、双端连接或跨省性能。 |
 
 P9/P10 的实际 checkout 均为 merge `3fe93c3e9fcddb2069c9f86213e873db1f09d612`，与准确 head 的完整 tree 同为 `bf3f2bcd22cbb03a4f7919ce18ac0dee744da7a9`；已核对 API、全部任务日志及精确测试名单。保存的网络全文日志共 2411 行，SHA256 `88102ad0e4447c389d2bf3df18c699ba8f0651e0d8fb63b11649c516f35c5bdc`，这是文本日志摘要，不是二进制摘要。两轮只建立 helper 实施前的成功基线，不证明本片新增 helper 代码通过。
 
@@ -39,6 +40,7 @@ H1–H3 是本机私有证据，不随仓库分发。本页仅保存匿名汇总
 | 项目 | 可支持的证据 | 不能据此证明 |
 | --- | --- | --- |
 | Apollo 实际硬件编码 | H1 中的已执行诊断确认 Apollo **0.4.6** 与 NVIDIA RTX 5070；运行日志出现 HEVC NVENC 编码器创建。H3 同时存在真实驱动编码会话统计，支持“主机实际进行过硬件编码”，不只是配置了编码器。 | 每次连接都能成功编码、长期稳定、所有客户端兼容，或新产品已经启动过这条媒体链路。编码器创建本身也不能证明客户端收到完整画面。 |
+| Apollo/Moonlight 历史短时会话 | H1 的主机日志记录了 Moonlight 客户端成功连接、1080p 模式及编码器启动。另一次请求 1080p/165 FPS 的连接使用 libx264，约 48 秒后断开，主机日志记录 3,416 个 P 帧；同一份网络快照列出 EasyTier `p2p`/`udp` 直连、约 6.66 ms peer estimate、0% loss，路由路径约 2 ms。其他短时连接伴随 UDP socket 接收错误。它支持“当时主机端实际接到串流请求并产生编码帧”，也表明会话存在不稳定记录。 | 165 FPS 是请求值，不是客户端实测帧率。没有客户端接收/解码/渲染统计，不能证明客户端看到了完整画面、实际帧率、交互延迟或稳定性；日志没有把每次会话与地理位置或 ISP 绑定，不能据此判定异地或跨省。 |
 | 笔记本控制端经 EasyTier 直连 | H1 在 2026-12-02 至 2026-12-03 的返回结果中出现该目标的 **`p2p`、`udp`**，路由表对应 **`DIRECT`、单跳**；多个快照的隧道延迟字段约为 **1.6–2.4 ms**。 | 当前仍然直连、任意线路都能打洞、跨省仍有同样延迟，或所有流量都走目标直连。连接到公共节点不等于与目标设备直连；历史快照也不能代替持续测量。 |
 | 平板控制端经 Tailscale 直连 | H1 在 **2026-12-03 13:59** 的返回结果中，目标状态为 **`active; direct`**，同次 `tailscale ping` 通过直接端点返回，单次结果为 **31 ms**。 | 平板已通过 Open Remote 完成配对、视频、音频或输入验收；也不能把一次 ping 当作稳定延迟或端到端交互延迟。 |
 | EasyTier 与 Tailscale 历史共存 | H1 同轮诊断中可见两者同时存在，且笔记本的 EasyTier 目标仍有 UDP P2P 记录。 | 所有网络策略、代理模式、DNS 或系统版本下都不冲突。应保留既有配置，不能按历史建议自动重配。 |
@@ -62,7 +64,7 @@ H2/H3 比较了同一被控主机在“UU 前台及视频进程退出”和“UU
 
 ## Open Remote 当前验收矩阵
 
-以下为 2026-12-07 的开发状态。“通过”严格限定在该行的范围内，不扩展为未测设备或线路的结论。
+以下为 2026-12-08 的开发状态。“通过”严格限定在该行的范围内，不扩展为未测设备或线路的结论。
 
 | 验收项 | 当前结果 | 已覆盖与后续边界 |
 | --- | --- | --- |
