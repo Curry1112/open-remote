@@ -115,6 +115,18 @@ function Exit-Diagnostic([int] $Code, [string] $Output) {
     return "Owned core exit code: $Code (0x$($Code.ToString('X8'))); diagnostic markers: $($matched -join ',')."
 }
 
+function Failure-Diagnostic([Management.Automation.ErrorRecord] $Failure) {
+    $kind = switch ($Failure.Exception.Message) {
+        'Network core condition failed.' { 'assertion' }
+        'Network core condition timed out.' { 'condition-timeout' }
+        default { 'exception' }
+    }
+    $exception = $Failure.Exception.GetBaseException()
+    $nativeCode = if ($exception -is [ComponentModel.Win32Exception]) { $exception.NativeErrorCode } else { 'none' }
+    # Exception messages, query targets and source text may contain private configuration.
+    return "Network core failure kind: $kind; exception: $($exception.GetType().FullName); HRESULT: 0x$($exception.HResult.ToString('X8')); native error: $nativeCode; script line: $($Failure.InvocationInfo.ScriptLineNumber)."
+}
+
 function Free-Port {
     $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
     try { $listener.Start(); return $listener.LocalEndpoint.Port } finally { $listener.Stop() }
@@ -159,12 +171,15 @@ function Read-Node([int] $RpcPort, [string] $InstanceId) {
 function Stop-Core {
     if ($null -ne $script:core) {
         $script:stage = 'terminate and wait for the owned core process'
-        if (-not $script:core.HasExited) { $script:core.Kill() }
+        $wasRunning = -not $script:core.HasExited
+        [Console]::Error.WriteLine("Owned core running before cleanup: $wasRunning.")
+        if ($wasRunning) { $script:core.Kill() }
         Require ($script:core.WaitForExit(10000)) 'owned core process exited'
-        $null = $script:coreOutput.GetAwaiter().GetResult()
-        $null = $script:coreError.GetAwaiter().GetResult()
+        $output = $script:coreOutput.GetAwaiter().GetResult() + $script:coreError.GetAwaiter().GetResult()
+        [Console]::Error.WriteLine((Exit-Diagnostic $script:core.ExitCode $output))
         $script:core.Dispose()
         $script:core = $null
+        [Console]::Error.WriteLine('Owned core process cleanup completed.')
     }
 }
 
@@ -375,6 +390,10 @@ disable_udp_hole_punching = true
                     $output = $script:coreOutput.GetAwaiter().GetResult() + $script:coreError.GetAwaiter().GetResult()
                     Require ($script:core.ExitCode -eq 1 -and $output.Contains('some instances stopped with errors')) "$probe reaches the fixed instance failure path"
                 }
+            } catch {
+                [Console]::Error.WriteLine("Network core probe failed at check: $script:stage")
+                [Console]::Error.WriteLine((Failure-Diagnostic $_))
+                throw
             } finally {
                 $probeStage = $script:stage
                 if ($null -ne $probePid) {
@@ -385,6 +404,7 @@ disable_udp_hole_punching = true
                             @(Get-NetRoute -AddressFamily IPv4 | Where-Object DestinationPrefix -EQ '10.254.231.0/30').Count -eq 0 -and
                             @(Get-NetTCPConnection -State Listen | Where-Object OwningProcess -EQ $probePid).Count -eq 0
                     }
+                    [Console]::Error.WriteLine("$probe $probeKind owned network cleanup completed.")
                 } else {
                     $script:core.Dispose()
                     $script:core = $null
@@ -407,8 +427,13 @@ disable_udp_hole_punching = true
 } catch {
     $failed = $true
     [Console]::Error.WriteLine("Network core smoke failed at check: $script:stage")
+    [Console]::Error.WriteLine((Failure-Diagnostic $_))
 } finally {
-    try { Stop-Core } catch { $failed = $true; [Console]::Error.WriteLine('Could not stop the owned core during cleanup.') }
+    try { Stop-Core } catch {
+        $failed = $true
+        [Console]::Error.WriteLine('Could not stop the owned core during cleanup.')
+        [Console]::Error.WriteLine((Failure-Diagnostic $_))
+    }
     try {
         foreach ($path in $dllDirectories) {
             $item = Get-Item -LiteralPath $path -Force
@@ -432,12 +457,22 @@ disable_udp_hole_punching = true
     } catch {
         $failed = $true
         [Console]::Error.WriteLine('Could not verify and remove the exact owned DLL search fixtures; unknown or changed content was preserved.')
+        [Console]::Error.WriteLine((Failure-Diagnostic $_))
     }
+    $removedSentinels = 0
     foreach ($path in $sentinelPaths) {
-        try { $machine.DeleteSubKey($path, $true) } catch { $failed = $true; [Console]::Error.WriteLine('Could not remove an exact owned registry sentinel.') }
+        try { $machine.DeleteSubKey($path, $true); $removedSentinels++ } catch {
+            $failed = $true
+            [Console]::Error.WriteLine('Could not remove an exact owned registry sentinel.')
+            [Console]::Error.WriteLine((Failure-Diagnostic $_))
+        }
     }
+    [Console]::Error.WriteLine("Exact owned registry sentinels removed: $removedSentinels/$($sentinelPaths.Count).")
     $machine.Dispose()
 }
-if ($failed) { exit 1 }
+if ($failed) {
+    [ordered]@{ suite = 'network-core'; failed = $true; completed = $checks.Count; checks = $checks.ToArray() } | ConvertTo-Json -Depth 5
+    exit 1
+}
 $checks.Add('owned process stopped and both exact registry sentinels removed')
 [ordered]@{ suite = 'network-core'; passed = $checks.Count; checks = $checks.ToArray(); build = $manifest } | ConvertTo-Json -Depth 5
