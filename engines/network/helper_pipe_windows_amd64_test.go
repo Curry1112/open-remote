@@ -11,6 +11,23 @@ import (
 )
 
 func TestHelperPipePolicy(t *testing.T) {
+	t.Run("open-retry-errors", func(t *testing.T) {
+		for _, test := range []struct {
+			name string
+			err  error
+			want bool
+		}{
+			{name: "file-not-found", err: windows.ERROR_FILE_NOT_FOUND, want: true},
+			{name: "pipe-busy", err: windows.ERROR_PIPE_BUSY, want: true},
+			{name: "access-denied", err: windows.ERROR_ACCESS_DENIED, want: false},
+		} {
+			t.Run(test.name, func(t *testing.T) {
+				if got := helperPipeOpenRetryable(test.err); got != test.want {
+					t.Fatalf("helper pipe retry classification = %v, want %v", got, test.want)
+				}
+			})
+		}
+	})
 	for _, logonSID := range []string{"S-1-5-5-100-200", "S-1-5-5-300-400"} {
 		t.Run(logonSID, func(t *testing.T) {
 			sd, err := windows.SecurityDescriptorFromString(helperPipeSDDL(logonSID))

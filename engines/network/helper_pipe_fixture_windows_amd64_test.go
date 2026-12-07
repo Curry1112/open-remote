@@ -66,7 +66,7 @@ func helperPipeFixture(t *testing.T, name string) {
 		client, openErr := openHelperPipe(suffix, process, deadline)
 		if openErr != nil {
 			<-connected
-			t.Fatal("fixture pipe client failed")
+			t.Fatalf("fixture pipe client failed: %v", openErr)
 		}
 		t.Cleanup(func() {
 			if err := client.Close(); err != nil && !errors.Is(err, os.ErrClosed) {

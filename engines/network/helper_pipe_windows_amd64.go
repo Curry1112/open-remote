@@ -128,7 +128,7 @@ func openHelperPipe(suffix string, helper windows.Handle, deadline time.Time) (*
 			}
 			return helperPipeFile(pipe, deadline)
 		}
-		if err != windows.ERROR_FILE_NOT_FOUND {
+		if !helperPipeOpenRetryable(err) {
 			return nil, err
 		}
 		if milliseconds > 10 {
@@ -146,6 +146,10 @@ func openHelperPipe(suffix string, helper windows.Handle, deadline time.Time) (*
 			return nil, errors.New("unexpected helper pipe wait result")
 		}
 	}
+}
+
+func helperPipeOpenRetryable(err error) bool {
+	return err == windows.ERROR_FILE_NOT_FOUND || err == windows.ERROR_PIPE_BUSY
 }
 
 func helperPipeFile(handle windows.Handle, deadline time.Time) (*os.File, error) {
