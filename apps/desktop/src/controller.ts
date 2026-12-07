@@ -42,11 +42,16 @@ export class Controller {
     this.diagnostics=await this.options.inspect(this.saved.config);
     await this.refresh(true);
   }
+  private endedLocally(id:string):boolean {
+    return id!==this.activeSessionId&&!!this.saved.consumedSessions?.some(record=>record.sessionId===id&&
+      record.serverUrl===this.saved.config.serverUrl&&record.userId===this.saved.user?.id);
+  }
   snapshot():LocalState {
     return structuredClone({config:this.saved.config,user:this.saved.user,deviceId:this.saved.deviceId,
       devices:this.devices,sessions:this.sessions,incoming:this.incoming,clipboard:this.clipboard,diagnostics:this.diagnostics,
       filesAvailable:this.filesAvailable,files:this.files,fileTask:this.fileJob?.view??null,
-      operation:this.operation,lastError:this.lastError??this.fileNotice,connected:this.connected});
+      operation:this.operation,lastError:this.lastError??(this.sessions.some(session=>this.endedLocally(session.id))
+        ?'本机会话已结束，服务器状态尚未同步。重新申请连接可重试结束旧会话。':this.fileNotice),connected:this.connected});
   }
   private async api<T>(path:string,method='GET',body?:unknown,device=false,tokenOverride?:string):Promise<T> {
     const token=tokenOverride??(device?this.saved.deviceToken:this.saved.token);
@@ -69,6 +74,7 @@ export class Controller {
   }
   private async sync(forceHeartbeat:boolean):Promise<void> {
     const observedFile=this.fileJob?.transfer?.id;
+    const serverUrl=this.saved.config.serverUrl,userId=this.saved.user?.id;
     try {
       if(this.saved.deviceId&&this.saved.deviceToken&&(forceHeartbeat||Date.now()-this.lastHeartbeat>=10_000)) {
         try {
@@ -91,6 +97,8 @@ export class Controller {
         this.api<{available:boolean;transfers:FileTransfer[]}>('/files'),
         this.saved.deviceId&&this.saved.deviceToken?this.api<{available:boolean;transfers:FileTransfer[]}>('/files','GET',undefined,true):Promise.resolve({available:false,transfers:[]}),
       ]);
+      const confirmedEnded=new Set(sessions.filter(session=>session.status!=='approved').map(session=>session.id));
+      for(const session of sessions)if(session.status==='approved'&&this.endedLocally(session.id))session.status='ended';
       this.devices=devices;this.sessions=sessions;this.connected=true;this.lastError=null;
       this.clipboard=[...userInbox.messages,...deviceInbox.messages];
       this.files=[...userFiles.transfers,...deviceFiles.transfers];
@@ -103,6 +111,9 @@ export class Controller {
           (observedFile&&observedFile===job.transfer?.id&&(!transfer||!['offered','transferring'].includes(transfer.status))))this.abortFile();
       }
       if(this.activeSessionId&&!sessions.some(s=>s.id===this.activeSessionId&&s.status==='approved'&&devices.some(d=>d.id===s.deviceId&&d.online)))this.terminate();
+      const records=this.saved.consumedSessions??[];
+      const retained=records.filter(record=>record.serverUrl!==serverUrl||record.userId!==userId||!confirmedEnded.has(record.sessionId));
+      if(retained.length!==records.length) {this.saved.consumedSessions=retained;await this.options.store.save(this.saved);}
     } catch(error) {
       this.connected=false;
       this.clipboard=[];
@@ -184,7 +195,10 @@ export class Controller {
     if(this.saved.deviceId===id){this.saved.deviceId=null;this.saved.deviceToken=null;this.saved.deviceOwnerId=null;this.incoming=[];await this.options.store.save(this.saved);}
     return this.refresh(true);
   }
-  async request(id:string):Promise<LocalState> {await this.api('/sessions','POST',{deviceId:id});return this.refresh();}
+  async request(id:string):Promise<LocalState> {
+    for(const session of this.sessions)if(session.deviceId===id&&this.endedLocally(session.id))await this.endSession(session.id);
+    await this.api('/sessions','POST',{deviceId:id});return this.refresh();
+  }
   async decide(id:string,approve:boolean):Promise<LocalState> {
     if(typeof approve!=='boolean')throw new Error('批准操作无效');
     const device=this.incoming.some(s=>s.id===id);
@@ -216,15 +230,29 @@ export class Controller {
     const pin=kind==='pair'?String(randomInt(1000,10000)):undefined;
     const args=moonlightArgs(kind,device.address,this.saved.config.profile);
     if(pin)args.push('--pin',pin);
-    const child=this.options.launch(this.moonlight(),args);
-    this.child=child;this.activeSessionId=session.id;this.operation={kind,deviceId:id,...(pin?{pin}:{})};
+    const executable=this.moonlight();
+    const record={serverUrl:this.saved.config.serverUrl,userId:this.saved.user!.id,sessionId:session.id};
+    const records=this.saved.consumedSessions??=[];
+    if(!records.some(item=>item.serverUrl===record.serverUrl&&item.userId===record.userId&&item.sessionId===record.sessionId))records.push(record);
+    // Reserve the session while saving so concurrent file-task refreshes can still use it.
+    this.activeSessionId=session.id;
+    let child:EngineProcess;
+    try {
+      await this.options.store.save(this.saved);
+      if(this.saved.config.serverUrl!==record.serverUrl||this.saved.user?.id!==record.userId||!this.connected||this.activeSessionId!==session.id||
+        !this.sessions.some(item=>item.id===session.id&&item.status==='approved')||!this.devices.some(item=>item.id===id&&item.online)) {
+        throw new Error('会话批准已失效，请重新申请连接。');
+      }
+      child=this.options.launch(executable,args);
+    } catch(error) {if(this.activeSessionId===session.id)this.terminate();throw error;}
+    this.child=child;this.operation={kind,deviceId:id,...(pin?{pin}:{})};
     child.onExit((code,error)=>{
       if(this.child!==child)return;
       this.child=null;this.operation=null;
       if(error||code!==0)this.lastError='Moonlight 未正常完成，请检查配对、组网地址及上游串流统计。';
       if(kind==='stream') {
         const active=this.activeSessionId;this.activeSessionId=null;
-        if(active)void this.api(`/sessions/${encodeURIComponent(active)}/end`,'POST',{}).catch(()=>{this.lastError='串流已退出，但会话结束状态尚未同步。';});
+        if(active)void this.endSession(active).catch(()=>{this.lastError='串流已退出，但会话结束状态尚未同步。';});
       }
     });
     return this.snapshot();
@@ -235,10 +263,15 @@ export class Controller {
     const child=this.child;this.child=null;this.operation=null;this.activeSessionId=null;
     child?.terminate();
   }
+  private async endSession(id:string):Promise<void> {
+    const session=this.sessions.find(item=>item.id===id);
+    if(session)session.status='ended';
+    if(this.fileJob?.view.sessionId===id)this.abortFile();
+    await this.api(`/sessions/${encodeURIComponent(id)}/end`,'POST',{});
+  }
   async stop():Promise<LocalState> {
     const active=this.activeSessionId;this.terminate();
-    if(active&&this.fileJob?.view.sessionId===active)this.abortFile();
-    if(active)try {await this.api(`/sessions/${encodeURIComponent(active)}/end`,'POST',{});} catch {this.lastError='本机串流已结束，服务器会话状态尚未同步。';}
+    if(active)try {await this.endSession(active);} catch {this.lastError='本机串流已结束，服务器会话状态尚未同步。';}
     return this.snapshot();
   }
   async sendClipboard(sessionId:string,text:string):Promise<LocalState> {

@@ -1,11 +1,12 @@
 import {readFile,writeFile,mkdir,rename} from 'node:fs/promises';
 import {dirname} from 'node:path';
-import {defaultConfig,validateConfig} from './index.ts';
+import {defaultConfig,validateConfig,validateServerUrl} from './index.ts';
 import type {LocalConfig,User} from './types.ts';
 
 export interface StoredState {
   config: LocalConfig; user: User | null; token: string | null;
   deviceId: string | null; deviceToken: string | null; deviceOwnerId: string | null;
+  consumedSessions?: {serverUrl: string; userId: string; sessionId: string}[];
 }
 interface Protector {
   isEncryptionAvailable(): boolean;
@@ -20,7 +21,7 @@ export class SecureStore {
     let buffer: Buffer;
     try {buffer=await readFile(this.path);}
     catch(error:any) {
-      if (error.code==='ENOENT') return {config:defaultConfig(),user:null,token:null,deviceId:null,deviceToken:null,deviceOwnerId:null};
+      if (error.code==='ENOENT') return {config:defaultConfig(),user:null,token:null,deviceId:null,deviceToken:null,deviceOwnerId:null,consumedSessions:[]};
       throw error;
     }
     try {
@@ -29,6 +30,13 @@ export class SecureStore {
       data.config=validateConfig(data.config);
       for (const key of ['token','deviceId','deviceToken','deviceOwnerId']) if (data[key]!==null && typeof data[key]!=='string') throw new Error('Invalid credentials');
       if (data.user!==null && (typeof data.user?.id!=='string'||typeof data.user?.username!=='string')) throw new Error('Invalid user');
+      if (data.consumedSessions===undefined) data.consumedSessions=[];
+      if (!Array.isArray(data.consumedSessions)) throw new Error('Invalid consumed sessions');
+      for (const session of data.consumedSessions) {
+        if (!session || typeof session!=='object' || validateServerUrl(session.serverUrl)!==session.serverUrl
+          || typeof session.userId!=='string' || session.userId.length<1 || session.userId.length>64
+          || typeof session.sessionId!=='string' || session.sessionId.length<1 || session.sessionId.length>64) throw new Error('Invalid consumed session');
+      }
       return data;
     } catch {throw new Error('本机配置解密失败，请恢复原 Windows 用户或备份；原文件未被覆盖。');}
   }

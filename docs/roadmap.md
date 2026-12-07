@@ -1,6 +1,6 @@
 # 开发阶段与验收清单
 
-核对日期：2026-12-07。以下区分代码/构建已完成和设备/部署待验收；已生成安装包不等于产品已通过端到端验收。
+核对日期：2026-12-08。以下区分代码/构建已完成和设备/部署待验收；已生成安装包不等于产品已通过端到端验收。
 
 ## 1. 已完成的开发基线
 
@@ -12,6 +12,7 @@
 - [x] 实现本机凭据加密、IPC 来源约束、组件路径选择、参数与远程 HTTPS 校验。
 - [x] 接入已有 Moonlight CLI，构造配对、应用查询和串流参数；读取 EasyTier/Tailscale 诊断结果。
 - [x] 自动测试覆盖账户权限、分享并发消费/过期、撤销、持久化、参数校验和本程序子进程停止。
+- [x] 本地媒体授权修复：配对/串流前加密保存使用记录，手动停止、串流退出、同步失效或重开后拒绝复用旧批准，显式重新申请只结束准确旧 ID。Controller 13/13、SecureStore 32/32、完整测试 146 通过/1 项既有 Windows 权限跳过，类型检查与构建通过；这些本机结果与限制见[验证记录 P19](validation.md)，此前 CI 不覆盖本修复。
 - [x] 构建服务、Electron 主进程/preload、生产界面和 Windows x64 NSIS 安装包。
 - [x] 提供管理服务/Caddy、可选 EasyTier 中继与 Headscale 配置，并完成 Compose 静态校验。
 - [x] 真实 Electron 生产界面通过隔离的本地服务完成注册、分享审批、Windows 凭据加密、重启恢复和设备移除烟测。
@@ -23,12 +24,12 @@
 
 代码验证不使用模拟数据冒充真实串流。控制器测试可以验证真实管理 API 与受控子进程接口的协作，但不证明 Moonlight 已在两端接收到画面或输入。
 
-本片已加入[一次性 helper bootstrap](superpowers/specs/2026-12-07-helper-bootstrap-design.md)：固定受保护 helper、broker 原始创建 FILETIME 绑定、双向进程身份认证、窄权限本机管道和有界检测/退出；setup 固定集合更新为十一文件。状态为**实现待 native**，没有接入 Electron、取得网络凭据、启动 EasyTier 或建立服务，不能把它计为应用已拥有入网能力。
+已加入[一次性 helper bootstrap](superpowers/specs/2026-12-07-helper-bootstrap-design.md)：固定受保护 helper、broker 原始创建 FILETIME 绑定、双向进程身份认证、窄权限本机管道和有界检测/退出；setup 固定集合更新为十一文件。准确代码提交 `6ff18b21f643779fbcbbfe54ede2c806cce72723` 及其后仅改文档的 `3007e5d0d25db81623ebb1ed511ec4a00a5039d4` 的普通与网络 CI 均成功，**helper 31/31、setup 31/31 原生子例及清理通过**，详见[验证记录 P15–P18](validation.md)。后续本地媒体授权修复另记 P19，未由这些 CI 覆盖。尚未接入 Electron、取得网络凭据、启动 EasyTier 或建立服务，不能把它计为应用已拥有入网能力。
 
 ## 2. 双端媒体与网络验收
 
 - [x] 在 99ff 的一次性 Windows VM 通过受控核心的无 Npcap 导入门槛、三轮真实 TUN/IP/路由（第三轮禁 RPC）、两项 DLL 负测、自有进程终止清理和无关配置保护；这是干净 VM 的核心前提，应用入网仍未实现。
-- [ ] 对 helper 完整切片取得准确新 head 的普通与网络 CI：十一文件 setup、精确 31 个 helper 原生子例和 31 个 setup 原生子例逐名 PASS、零 SKIP，payload 未筛选执行十个顶层测试及实际普通账户边界，保留原有 Rust/PE/TUN/DLL/完整 notices 与账户、EXE、自有资源清理门槛。31 项 helper 必须含 broker 创建时间不匹配和真实 restricted-medium 权限检查，不能用高权限正测或旧 head 替代。
+- [x] 在准确代码 head `6ff18b2` 及仅改文档的 `3007e5d0` 分别通过 helper 完整切片的普通与网络 CI：十一文件 setup、31 个 helper 原生子例和 31 个 setup 原生子例逐名 PASS、零 FAIL/SKIP，payload 未筛选执行十个顶层测试及实际普通账户边界，Rust/PE/TUN/DLL/完整 notices 与账户、EXE、自有资源清理通过。helper 包含 broker 创建时间不匹配和真实 restricted-medium 权限检查；`3007e5d0` 的网络运行于北京时间 2026-12-08 01:51:50 成功完成，详见 validation P18。此结果不证明真实 UAC；后续本地媒体授权修复另记 P19，未由这些 CI 覆盖。
 - [ ] 在目标 Windows 环境人工验证真实 UAC 同意/取消、用户退出后同意和替代管理员账户明确拒绝；hosted high/high 或 restricted token 不代表真实 linked-token 路径、系统同意界面或签名发行通过。
 - [ ] 记录两端 Windows 版本、被控端 GPU、控制端解码能力、上游实际版本与上下行带宽。
 - [ ] 在两台真实设备完成账户、登记、分享、申请与人工批准。

@@ -1,6 +1,6 @@
 # 架构与整合边界
 
-状态：2026-12-07，已实现管理服务、Windows Electron 入口、手动文本和单文件传输，Windows x64 安装包已在一次性 runner 验证按用户安装、同版本覆盖、卸载保留数据和重装。真实双端媒体链路、跨版本升级/回退、登录自启和公网 TLS/中继部署尚未验收。目标系统与 GPU 兼容性仍须按实际使用的上游发行验证。
+状态：2026-12-08，已实现管理服务、Windows Electron 入口、手动文本和单文件传输，Windows x64 安装包已在一次性 runner 验证按用户安装、同版本覆盖、卸载保留数据和重装。独立网络 helper bootstrap 与十一文件 setup 已通过 hosted 原生检查；应用内入网尚未实现。真实双端媒体链路、跨版本升级/回退、登录自启和公网 TLS/中继部署尚未验收。目标系统与 GPU 兼容性仍须按实际使用的上游发行验证。
 
 ## 组件分工
 
@@ -11,7 +11,7 @@
 | 桌面界面 | 设备、审批、设置、组件/网络诊断和审计；经 preload 白名单调用主进程。 | `apps/desktop/renderer` |
 | 公共适配层 | 配置与地址校验、Moonlight 参数、EasyTier/Tailscale 状态解析、加密存储接口。 | `packages/core` |
 | 文件辅助程序 | 固定 croc 库，核对实际清单后传输单文件；本机适配器负责快照、摘要、取消和不覆盖保存。 | `engines/transfer`、`apps/desktop/src/file-engine.ts` |
-| 网络载荷与安装工具 | 固定机器目录的只读校验、十文件 setup 与 DLL 搜索基线已通过 hosted VM；本片已加入十一文件 setup 和一次性 helper bootstrap，实现待准确新 head 原生验收，未接入桌面入网。 | `engines/network` |
+| 网络载荷与安装工具 | 固定机器目录的只读校验、十一文件 setup、DLL 搜索和一次性 helper bootstrap 已通过 hosted VM；helper/setup 各 31 个原生子例，未接入桌面入网。 | `engines/network` |
 | 外部媒体 | Apollo / Sunshine 采集、编码、音频和输入；Moonlight 接收与显示。 | 用户已有的独立进程 |
 | 外部网络 | 复用 EasyTier / Tailscale；可选私有 EasyTier 中继或 Headscale 控制面。 | 已有实例与 `deploy/` 候选配置 |
 
@@ -35,6 +35,8 @@
 
 本机配置、用户令牌和设备令牌通过 Electron `safeStorage` 加密保存为用户数据目录中的 `state.bin`，加密不可用时拒绝明文保存。密码只用于认证请求，不写入本机状态。该保护不能抵御已控制当前系统用户的进程，配置文件也不能直接当作跨 Windows 用户的可移植备份。
 
+配对/串流启动前先保存按管理服务、用户和会话 ID 绑定的消费记录，失败则不启动。当前运行的配对或串流仍可使用该批准；本地结束、同步失效或重开后拒绝复用。重新申请先重试结束准确的旧 ID，仅在服务明确返回该 ID 已非批准状态时清除其记录，注销或切换服务/账户不丢失其他作用域的记录。旧格式缺字段按空列表读取，无法推断旧版曾结束哪些会话。
+
 主窗口关闭后进入托盘，用户可显式退出；Windows 登录自启只启动用户会话中的应用，不是无人值守系统服务。主进程轮询管理服务并发送设备心跳；会话失效、设备离线或同步失败时，会停止由本程序创建并持有的 Moonlight 子进程。它不负责终止用户另行启动的 Moonlight。
 
 组件诊断只检查文件、运行进程和已有网络状态，不安装/启动/升级 Apollo、组网服务或驱动，不执行 Tailscale 登录与控制面切换。主机设置入口打开本机管理页面；本项目未将 Apollo / Sunshine 内部管理接口作为稳定 SDK。
@@ -43,11 +45,11 @@
 
 独立 Go 校验包的 `OpenInstalled()` 仅接受 Windows Known Folder 下固定的 `Program Files\Open Remote Network`，没有路径参数或环境覆盖。它从卷根逐层持有禁止删除共享的目录句柄，以同一句柄检查所有者、DACL、重解析属性、最终路径及文件摘要；直接子项全部检查，文件仅共享读，拒绝硬链接和子目录。`build.json` 严格限定固定来源与三份文件摘要，产品目录和文件还必须禁用 DACL 继承。调用者用完后须 `Close()`。只读校验与普通用户边界已在一次性 hosted VM 通过，范围见[校验器设计](superpowers/specs/2026-12-07-protected-payload-verifier-design.md)和[验证记录](validation.md)。它不启动核心或证明发行者身份。
 
-独立 setup 仅支持已提升管理员的首次 `install` 与精确 `uninstall`，不自动弹 UAC。完整摘要和构建来源内嵌在工具中，拒绝来源/目标覆盖及任何已有安装目录；所有对象创建时即指定 Administrators owner 和受保护 DACL。卸载和错误回滚在任何删除前检查精确成员、对象身份、权限、只读属性和额外数据流，再通过同一 DELETE 句柄移除，不能递归清理未知内容。准确前置提交 `99ff0b3167965f89c6705309b3cef33e1af7f6ec` 的完整许可构建、十文件安装与全部 29 个 setup 原生子例已通过，见[安装设计](superpowers/specs/2026-12-07-protected-network-setup-design.md)和[双 CI 验证记录](validation.md)。本片实现把同轮构建的 `network-helper.exe` 置于固定清单第四项，产品共十一文件，`build.json` 保持第十一项末写且仍只记录原三份上游产物；旧十文件目录也不自动接管、修复或升级。十一文件和新增拒绝场景仍待准确新 head 的原生验收。
+独立 setup 仅支持已提升管理员的首次 `install` 与精确 `uninstall`，不自动弹 UAC。完整摘要和构建来源内嵌在工具中，拒绝来源/目标覆盖及任何已有安装目录；所有对象创建时即指定 Administrators owner 和受保护 DACL。卸载和错误回滚在任何删除前检查精确成员、对象身份、权限、只读属性和额外数据流，再通过同一 DELETE 句柄移除，不能递归清理未知内容。同轮构建的 `network-helper.exe` 位于固定清单第四项，产品共十一文件，`build.json` 保持第十一项末写且仍只记录原三份上游产物；旧十文件目录也不自动接管、修复或升级。准确代码提交 `6ff18b21f643779fbcbbfe54ede2c806cce72723` 的完整许可构建、十一文件安装及全部 31 个 setup 原生子例和清理已通过，见[安装设计](superpowers/specs/2026-12-07-protected-network-setup-design.md)和[验证记录 P17](validation.md)；99ff 十文件 29 项结果保留为历史基线。
 
-本片已加入一次性 helper bootstrap，**实现待 native**，见[helper 设计](superpowers/specs/2026-12-07-helper-bootstrap-design.md)。固定安装的 `network-helper.exe` 仅接受无 stdin 输入的 `probe-v1` 和管理员 `hello-v1 <brokerPID> <suffix> <creationTime>`。普通入口持有受保护载荷句柄，提权前取得 broker 的原始进程创建 FILETIME；管理员端在同一存活进程句柄上先核对创建时间，再验证 token 和创建管道。双方核对实际 PID 与进程身份，只交换 hello/authenticated/exit。单实例本机管道明确设置 BA owner、OWNER_RIGHTS、窄 logon SID ACL 和 medium label；连接、整段交换及退出观察分别为 10/10/5 秒，成功还要求本轮 helper 实际以 0 退出。它不接受网络配置或密钥，不启动 EasyTier，不建立服务，也没有 Electron 入网入口。
+一次性 helper bootstrap 已在 P17 **逐名通过全部 31 个原生子例**，见[helper 设计](superpowers/specs/2026-12-07-helper-bootstrap-design.md)。固定安装的 `network-helper.exe` 仅接受无 stdin 输入的 `probe-v1` 和管理员 `hello-v1 <brokerPID> <suffix> <creationTime>`。普通入口持有受保护载荷句柄，提权前取得 broker 的原始进程创建 FILETIME；管理员端在同一存活进程句柄上先核对创建时间，再验证 token 和创建管道。双方核对实际 PID 与进程身份，只交换 hello/authenticated/exit。单实例本机管道明确设置 BA owner、OWNER_RIGHTS、窄 logon SID ACL 和 medium label；连接、整段交换及退出观察分别为 10/10/5 秒，成功还要求本轮 helper 实际以 0 退出。它不接受网络配置或密钥，不启动 EasyTier，不建立服务，也没有 Electron 入网入口。
 
-本片后续门槛为准确新 head 的普通和网络 CI，包括十一文件 setup、逐名通过的 31 个 helper 原生子例与 31 个 setup 原生子例，以及未筛选 payload 的十个顶层测试和实际普通账户边界；不能沿用 99ff 的七个 payload 顶层测试或 29 个 setup 原生子例。helper 必须包含创建时间不匹配和真实 restricted-medium 权限检查，无缺项或 SKIP。高权限双进程与 restricted token 均不证明系统 UAC 同意/取消或真实 linked-token 路径；真实 UAC、替代账户明确拒绝、用户退出后同意、签名/可信发行来源和双端媒体仍待另行验收。
+准确代码 head `6ff18b2` 的普通与网络 CI 均成功，十一文件 setup、helper/setup 各 31 项、未筛选 payload 十个顶层及实际普通账户边界、完整 notices/Rust/PE/TUN/DLL 和精确清理门槛均通过。helper 包含创建时间不匹配和真实 restricted-medium 权限检查，无缺项/FAIL/SKIP。P12/P14 失败与后续各准确提交结果分别记录，不以文档 head 代替代码 head 的运行。高权限双进程与 restricted token 均不证明系统 UAC 同意/取消或真实 linked-token 路径；真实 UAC、替代账户明确拒绝、用户退出后同意、签名/可信发行来源和双端媒体仍待另行验收。
 
 核心 DLL 搜索补丁在同步入口、Tokio runtime 创建前调用 `SetDefaultDllDirectories`，成功后仅将程序目录与 System32 用于后续默认目录搜索，失败直接退出；不改 CLI。99ff 的一次性 VM 实际通过 network 15 项：保留三轮真实 TUN，另以两项 sibling DLL 正控制和有效 Wintun 仅在 CWD 或 PATH 的两项负测检查回退拒绝；自有资源清理及无关状态保护通过。此策略不涵盖 main 前的初始导入、已加载模块或显式路径，也不禁用 WinDivert 驱动；固定网络配置、受控子环境及核心子进程管理仍未实现，见[子进程 DLL 设计](superpowers/specs/2026-12-07-child-dll-search-design.md)。
 
