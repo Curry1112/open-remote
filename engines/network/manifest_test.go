@@ -4,6 +4,8 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -13,19 +15,32 @@ func manifestFixture() string {
 }
 
 func TestPatchBindings(t *testing.T) {
-	patch, err := os.ReadFile("easytier-windows.patch")
-	if err != nil {
-		t.Fatal(err)
+	_, source, _, ok := runtime.Caller(0)
+	if !ok || !filepath.IsAbs(source) {
+		t.Fatal("patch binding test requires an untrimmed source checkout")
 	}
-	if digest := fmt.Sprintf("%x", sha256.Sum256(patch)); digest != patchSHA256 {
-		t.Fatalf("actual patch SHA256 %s differs from Go manifest %s", digest, patchSHA256)
-	}
-	builder, err := os.ReadFile("../../scripts/build-network-setup.ps1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Count(string(builder), "$patchSha256 = '"+patchSHA256+"'") != 1 {
-		t.Fatal("setup builder must pin the same patch SHA256 as the Go manifest")
+	packageDirectory := filepath.Dir(source)
+	for name, directory := range map[string]string{
+		"package-directory":    packageDirectory,
+		"repository-directory": filepath.Join(packageDirectory, "..", ".."),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Chdir(directory)
+			patch, err := os.ReadFile(filepath.Join(packageDirectory, "easytier-windows.patch"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if digest := fmt.Sprintf("%x", sha256.Sum256(patch)); digest != patchSHA256 {
+				t.Fatalf("actual patch SHA256 %s differs from Go manifest %s", digest, patchSHA256)
+			}
+			builder, err := os.ReadFile(filepath.Join(packageDirectory, "..", "..", "scripts", "build-network-setup.ps1"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Count(string(builder), "$patchSha256 = '"+patchSHA256+"'") != 1 {
+				t.Fatal("setup builder must pin the same patch SHA256 as the Go manifest")
+			}
+		})
 	}
 }
 
