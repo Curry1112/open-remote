@@ -326,10 +326,16 @@ try {
             $artifacts[$manifestPath] = $message
             if ($message.target.kind -ccontains 'bin' -and $message.target.name -cin @('easytier-core', 'easytier-cli')) {
                 $name = $message.target.name + '.exe'
-                if ($binaries.ContainsKey($name) -or $manifestPath -cne (Join-Path $sourcePath 'easytier/Cargo.toml') -or
-                    [string]::IsNullOrWhiteSpace($message.executable) -or -not [IO.Path]::IsPathFullyQualified($message.executable) -or
-                    (Get-ByteHash (Read-RequiredFile $message.executable)) -cne $coreHashes[$name]) {
-                    throw "Cargo binary artifact does not bind to the current payload: $name"
+                if ($binaries.ContainsKey($name)) { throw "Cargo emitted a duplicate binary artifact: $name" }
+                if ($manifestPath -cne (Join-Path $sourcePath 'easytier/Cargo.toml')) {
+                    throw "Cargo binary artifact has an unexpected manifest path: $name | $manifestPath"
+                }
+                if ([string]::IsNullOrWhiteSpace($message.executable) -or -not [IO.Path]::IsPathFullyQualified($message.executable)) {
+                    throw "Cargo binary artifact has no absolute executable path: $name | $($message.executable)"
+                }
+                $actualHash = Get-ByteHash (Read-RequiredFile $message.executable)
+                if ($actualHash -cne $coreHashes[$name]) {
+                    throw "Cargo binary artifact does not bind to the current payload: $name | expected $($coreHashes[$name]) actual $actualHash path $($message.executable)"
                 }
                 $binaries[$name] = $message.executable
             }
