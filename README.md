@@ -1,38 +1,97 @@
 # Open Remote
 
-基于成熟开源组件的远程控制与桌面串流整合项目。目标是提供统一的设备管理、授权配对和连接入口，优先支持 Windows 与异地网络。
+基于成熟开源组件的 Windows 远程控制与桌面串流整合项目。提供自己的账户、设备、分享授权、连接审批和桌面入口，媒体由已有 Apollo / Sunshine 与 Moonlight 处理，组网复用 EasyTier / Tailscale。
 
-**当前状态：仓库初始化。尚无可运行客户端、安装包或已部署的控制服务器；跨省连接和串流性能尚未实测。仓库暂为私有。**
+**当前状态（2026-12-08）：管理服务、Electron 界面和 Windows x64 安装包已构建，账户与权限流程已有自动测试，双向单文件已通过真实本机 relay 和 Windows Electron 收发验证，Linux 服务镜像已有健康检查证据。此前一次性 Windows CI 已验证按用户安装、同版本覆盖、卸载保留数据、重装，以及独立 helper bootstrap 与 setup。应用内自动入网的服务、界面和 broker/helper 源码已接通，新增原生路径和双节点验收按[验证记录](docs/validation.md)单独跟踪；此前成功不代表本次 join 已通过。真实 UAC、双端串流、跨版本升级/回退、登录自启、既有驱动共存及公网 TLS/中继部署仍待验收，当前产物是开发测试版。**
 
-## 技术路线
+## 已实现与边界
 
-| 组件 | 用途 | 上游 |
-| --- | --- | --- |
-| Sunshine | 被控端桌面采集、硬件编码、音频和输入处理 | [SunshineStream/Sunshine](https://github.com/SunshineStream/Sunshine) |
-| Moonlight PC | 控制端画面、音频和输入 | [moonlight-stream/moonlight-qt](https://github.com/moonlight-stream/moonlight-qt) |
-| Tailscale 开源核心 | 使用 `tailscaled` 和 `tailscale` CLI 建立加密网络、读取连接状态 | [tailscale/tailscale](https://github.com/tailscale/tailscale) |
-| Headscale | 自托管的设备注册、密钥协调和网络策略 | [juanfont/headscale](https://github.com/juanfont/headscale) |
+| 部分 | 当前实现 |
+| --- | --- |
+| 管理服务 | Fastify + SQLite；邀请码注册、登录/退出、独立用户与设备凭据、心跳、一次性限时分享码、会话申请/批准/拒绝/结束、撤销共享和审计。 |
+| Windows 桌面 | Electron + React；设备、设置、诊断与审计页面；托盘、入站申请通知、登录系统后启动；系统凭据加密存储。 |
+| 剪贴板文本 | 已批准会话内手动双向收发；发送/接收经本机确认，最多 16 KiB、2 分钟有效、一次领取；界面只展示元数据。 |
+| 文件传输 | 复用固定版本 croc 库；已批准会话内双向发送单个文件（最多 2 GiB），接收确认、SHA-256 校验、不覆盖、取消与撤销。需要配置私有 IPv4 文件中继。 |
+| 媒体入口 | 调用已安装 Moonlight 的配对、应用列表和串流命令；分辨率、帧率、码率、编码及应用名称可配置，画面显示在 Moonlight 原生窗口。 |
+| 网络诊断 | 检测已有 Apollo / Sunshine、Moonlight、EasyTier、Tailscale，读取所选组网 CLI 实际返回的对端状态；不自动安装、登录、升级或修改网络。 |
+| 部署与打包 | 提供管理服务 + Caddy、可选 EasyTier 中继和 Headscale 配置；已生成 NSIS 安装包，Compose 配置已静态校验，服务镜像在 CI 通过启动与健康检查，公网部署尚未验收。 |
 
-首版采用统一启动器管理独立组件，串流由 Moonlight 原生窗口显示。根据验证结果，再决定是否修改 Moonlight 客户端以统一串流界面。
+未实现应用内独立组网入网、自动剪贴板同步及富文本/图片交换、隐私屏、内嵌视频窗口和 Windows 无人值守后台服务。文件首版不支持文件夹、覆盖、跨重启续传或并发本机任务。托盘运行及登录自启要求用户会话存在，不能替代系统服务。当前安装包包含自有 croc 文件辅助程序，不包含 Apollo / Sunshine、Moonlight、组网核心或虚拟显示/网卡驱动，也不会自动改变已有 Apollo 0.4.6、EasyTier 或 Tailscale 配置。
 
-## 异地网络
+## 本机开发
 
-两端没有独立公网 IPv4 或 IPv6，仍可能通过 UDP 打洞建立直连；是否成功需要在实际网络上测试。
+使用 Node.js **24.14.1**、npm 和 Go **1.27.4**。Go 仅在构建文件辅助程序时需要，最终用户不需要安装。先在仓库根目录执行：
 
-- 直连成功：串流数据在两端之间传输。
-- 直连失败：需要性能足够的中继；Headscale 本身不提供高带宽串流保障。
-- 自托管控制面及中继需要可被两端访问的服务器，通常使用有公网 IPv4 的云服务器。
+```powershell
+npm ci
+$env:HOST = '127.0.0.1'
+$env:PORT = '8787'
+$env:DATABASE_PATH = Join-Path $PWD 'local/open-remote.sqlite'
+$env:REGISTRATION_CODE = '<设置自己的随机注册码>'
+npm run server
+```
 
-不承诺固定延迟或所有 NAT 环境都能直连。首先验证 1080p60 的硬件编解码、连接稳定性和交互体验。
+在另一终端执行 `npm run dev`，自动构建文件辅助程序后启动桌面界面，开发服务固定使用 `127.0.0.1:5173`。管理服务默认地址为 `http://127.0.0.1:8787`，可检查 `/health`。直连开发保持 `TRUST_PROXY` 未设置；远程管理服务地址必须为 HTTPS。
+
+先在设置中保存管理服务、本机名称、组网方式和另一端可到达的本机地址，再注册/登录并登记本机。组件诊断可以选择已经安装的 `.exe`，不会下载安装组件。两端使用同一管理服务，通过分享码授权，控制端申请连接，被控端或设备所有者批准后才可从本程序发起配对和串流。首次 Moonlight 配对仍需在 Apollo / Sunshine 输入 PIN；主机应用名称必须与实际应用列表一致，`Desktop` 只是默认值。
+
+读取列表后，若主机广播精确名称 `Virtual Display`，现有应用选择器会给出虚拟显示提示；选择并保存后可从「开始串流」启动。应用名称保留原样，包括首尾空格。**虚拟显示不保证物理屏熄灭，当前没有自动隐私屏开关。** 列表、画面和正常结束/撤销/掉线后的显示恢复需按[双端串流验收](docs/streaming-acceptance.md)在实际设备核对。
+
+会话批准后，可在设备页选择剪贴板接收方，点击「发送当前文本」并确认；对方点击「接收文本」并确认后，文本替换其本机剪贴板。**文本经管理服务 HTTPS 转发，服务运营者有能力读取内容，不是端到端加密。** 服务只在有界内存中短期保留正文，重启丢失；会话结束或撤销时删除待收文本。接收为一次性操作，系统剪贴板写入失败后需要发送方重新发送。
+
+文件传输启用后，在设备页选择接收方并选择文件；对方逐次确认并选择保存目录。两端只需出站 IPv4 连接；文件中继仍需可达的公网入口。文件经 croc 加密传输，但**管理服务可获得连接代码，因此能读取代码的服务运营者仍在信任范围内**。保存目录需要支持硬链接（如 NTFS），同名文件一律保留并拒绝此次保存。详见[文件传输](docs/file-transfer.md)。
+
+### 管理服务环境变量
+
+| 变量 | 默认值与用途 |
+| --- | --- |
+| `HOST` | `127.0.0.1`，本机开发监听地址。 |
+| `PORT` | `8787`，有效端口为 1–65535。 |
+| `DATABASE_PATH` | `data/open-remote.sqlite`，SQLite 数据文件；父目录自动创建。 |
+| `REGISTRATION_CODE` | 未设置时每次进程生成并输出一个临时注册码；生产部署须显式设置随机值。注册码不等于账户密码。 |
+| `TRUST_PROXY` | 未设置时为 `false`；仅接受明确 IP 或非零前缀 CIDR，多个值以逗号分隔。Compose 精确信任其 Caddy 地址，不能设为 `true` 或全网段。 |
+| `FILE_RELAY_ADDRESS` / `FILE_RELAY_PASSWORD` | 可选，必须一起设置。私有文件中继的 `IPv4:端口` 与独立随机密码；未设置时文件功能关闭，不使用公共 croc 中继。 |
+
+公网部署、可信代理、持久化、备份和可选网络模块见[部署文档](docs/deployment.md)。当前数据库结构面向首次开发发布，尚无旧版数据库自动迁移或降级支持。
+
+## 测试与构建
+
+```powershell
+npm test
+npm run test:engine
+npm run typecheck
+npm run smoke:desktop
+npm run smoke:files
+npm run build:server
+npm run build
+npm run package:win
+```
+
+`smoke:desktop` 在 Windows 上构建并启动真实 Electron，通过隔离的本机数据目录和临时管理服务检查界面、IPC、账户/设备流程、系统加密、剪贴板和文件收发。原生弹窗使用受控返回值，剪贴板和文件内容仍实际读写。测试保存 Electron 可枚举并读取的原始剪贴板格式，结束后条件恢复，如检测到用户新复制的内容则保留该内容；未暴露的系统专有格式无法保证恢复，烟测应在专用测试用户或 CI 中运行。`smoke:files` 另用真实辅助程序和独立本机 relay 验证双向文件、空文件、重名、取消和撤销，结果写入忽略的 `local/`。两项均不启动 Moonlight 或改变已有网络。`build:server` 不需要 Go；完整构建另生成文件辅助程序、依赖许可、Electron 主进程/preload 和界面。Windows 打包输出 `release/Open Remote Setup 0.1.0.exe` 与 `release/win-unpacked/`。当前配置为按用户安装，可选择目录，卸载默认保留应用数据；未配置发布者代码签名或自动更新发布。安装验收范围见下一段，跨版本升级/回退、登录自启、驱动共存及真实串流仍待验证。
+
+`npm run smoke:installer` 仅供一次性 GitHub 托管 Windows runner 在打包后执行。它实际安装并启动生成的 EXE，复用完整桌面烟测，再核对同版本重装、普通卸载清理和保留凭据后的重新打开；脚本拒绝普通开发机及自托管 runner。本轮打包态桌面 16 项、安装生命周期 8 项均通过；重开只证明离线加密状态可读，不证明服务令牌仍有效。真实结果和边界见[验证记录](docs/validation.md)，数据保留方式见[安装说明](docs/deployment.md#windows-安装与数据保留)。
+
+独立的 `Network core` CI 用固定源码构建带 Windows 补丁的 EasyTier core/CLI，再验证真实 TUN/地址/路由、禁 RPC、DLL 搜索、强制终止清理及无关配置保护；owned 模式另固定 rust-tun create-only 与实际 LUID 投影。准确代码 head `6ff18b2` 已通过受保护 helper bootstrap 和十一文件 setup 各 31 个原生子例，含 restricted-medium 权限与精确清理。构建和运行脚本拒绝普通开发机与 self-hosted runner；不要伪造 runner 环境变量在现有电脑执行。桌面构建仅增加定位受保护安装的 helper 入口，EasyTier core/CLI 与驱动仍由独立 setup 提供，网络 CI 不上传载荷。默认和旧配置继续使用现有网络，用户主动加入才走新增流程；真实 UAC/linked-token、两台隔离 Windows 互通和媒体仍须验收，见[验证记录](docs/validation.md)和[验收前置条件](docs/superpowers/plans/2026-12-08-owned-network-acceptance-prerequisites.md)。
+
+## 网络与授权限制
+
+应用账户授权、媒体配对和网络 ACL 是独立边界。撤销共享会删除管理服务授权、结束共享会话，桌面同步后会停止本程序启动的 Moonlight 进程；它不能删除外部 Moonlight 已保存的证书，也不能阻止绕过本程序直接访问上游。彻底撤销时仍须在 Apollo / Sunshine 取消配对，并限制组网 ACL 或主机防火墙。
+
+两端没有公网 IPv4/IPv6 时仍可能打洞直连，但不保证所有 NAT 或跨省线路都能直连。EasyTier 私有中继、Headscale 控制面和 DERP 的角色不同；中继能力、吞吐与流量成本需要实际测量。不会将在线状态、ping 或编码耗时当成端到端交互延迟，也不承诺固定延迟。
 
 ## 文档
 
 - [架构与整合边界](docs/architecture.md)
 - [开发阶段与验收清单](docs/roadmap.md)
+- [Gemini 历史证据与当前验证记录](docs/validation.md)
+- [部署与运行](docs/deployment.md)
+- [上游版本与模块边界](docs/modules.md)
+- [文件传输与私有中继](docs/file-transfer.md)
+- [双端串流与虚拟显示验收](docs/streaming-acceptance.md)
 - [上游许可与来源说明](THIRD_PARTY_NOTICES.md)
 
 ## 许可
 
-Copyright (C) 2026 Curry1112。本项目自有内容采用 [GNU GPLv3](LICENSE)（SPDX：`GPL-3.0-only`）。上游组件保持各自许可；本仓库目前未复制或打包上游源码、二进制或驱动。
+Copyright (C) 2026 Curry1112。本项目自有内容采用 [GNU GPLv3](LICENSE)（SPDX：`GPL-3.0-only`）。桌面运行时和 npm 依赖保持各自许可；外部媒体、组网组件及驱动也有独立的许可与分发要求。
 
-Tailscale 官方 Windows/macOS/iOS 界面包装层及官方托管控制面不属于其开源核心。计划使用自有界面、开源 CLI/daemon 和 Headscale；实际发行前仍需核对依赖、驱动及分发义务。
+当前第三方声明是版本与分发边界记录，不是完整安装包许可审计。公开发行前仍需补齐完整许可证、版权与对应源码获取说明；Tailscale 官方 GUI 包装层及托管控制面不能作为本项目自有开源代码分发。

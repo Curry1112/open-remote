@@ -1,0 +1,84 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: engines/transfer/go.mod
+          cache-dependency-path: engines/transfer/go.sum
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24.14.1
+          cache: npm
+      - run: npm ci
+      - run: npm run test:engine
+      - run: npm test
+      - run: npm run typecheck
+      - run: npm run build
+      - name: Build file relay image
+        run: docker build -f deploy/Dockerfile.files -t open-remote-files:ci .
+      - name: Transfer through the file relay container
+        run: |
+          export FILE_RELAY_PASSWORD="$(openssl rand -hex 32)"
+          docker run -d --name open-remote-files-ci -p 127.0.0.1:9009:9009 -p 127.0.0.1:9010:9010 -e FILE_RELAY_PASSWORD open-remote-files:ci
+          trap 'docker rm -f open-remote-files-ci' EXIT
+          docker exec open-remote-files-ci test -s /usr/share/doc/open-remote/THIRD_PARTY_LICENSES.txt
+          FILE_RELAY_ADDRESS=127.0.0.1:9009 npx tsx scripts/smoke-files.ts
+      - run: npm audit --omit=dev
+
+  windows-installer:
+    needs: checks
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: engines/transfer/go.mod
+          cache-dependency-path: engines/transfer/go.sum
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24.14.1
+          cache: npm
+      - run: npm ci
+      - run: npm run smoke:desktop
+      - run: npm run smoke:files
+      - run: npm run package:win -- --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - name: Install, reopen and uninstall the packaged app
+        run: npm run smoke:installer
+        timeout-minutes: 8
+      - uses: actions/upload-artifact@v6
+        with:
+          name: open-remote-windows-x64
+          path: release/*.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  service-image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: docker build -f deploy/Dockerfile -t open-remote-server:ci .
+      - run: docker run -d --name open-remote-server -p 127.0.0.1:18787:8787 -e REGISTRATION_CODE=ci-only-not-for-deployment open-remote-server:ci
+      - name: Wait for service readiness
+        run: curl --retry 10 --retry-all-errors --retry-delay 1 --retry-max-time 30 --max-time 5 --silent --show-error --fail http://127.0.0.1:18787/health
+      - name: Show service state and logs
+        if: always()
+        run: |
+          docker inspect --format '{{json .State}}' open-remote-server
+          docker logs open-remote-server
+      - if: always()
+        run: docker rm -f open-remote-server

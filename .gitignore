@@ -2,6 +2,8 @@
 .env.*
 !.env.example
 /local/
+/engines/network/setup-payload/
+apps/desktop/engines/
 *.log
 *.pem
 *.key
@@ -9,3 +11,15 @@
 *.p12
 .DS_Store
 Thumbs.db
+node_modules/
+dist/
+release/
+coverage/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.db
+*.db-shm
+*.db-wal
+playwright-report/
+test-results/
