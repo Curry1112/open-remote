@@ -1,12 +1,34 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 6db0df1..66b857d 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -10371,7 +10371,6 @@ checksum = "7b3e06c9b9d80ed6b745c7159c40b311ad2916abb34a49e9be2653b90db0d8dd"
+ [[package]]
+ name = "tun-easytier"
+ version = "1.1.1"
+-source = "git+https://github.com/EasyTier/rust-tun#12378839e7985283df0e4fb536b7137230356db5"
+ dependencies = [
+  "bytes",
+  "cfg-if",
 diff --git a/easytier/Cargo.toml b/easytier/Cargo.toml
-index 4b64554..405697d 100644
+index 4b64554..e87b8e9 100644
 --- a/easytier/Cargo.toml
 +++ b/easytier/Cargo.toml
-@@ -290,6 +290,7 @@ windows = { version = "0.62.2", features = [
+@@ -103,7 +103,7 @@ forwarded-header-value = { version = "0.1.1", optional = true }
+ tokio-rustls = { version = "0.26", default-features = false, optional = true }
+ 
+ # for tap device
+-tun = { package = "tun-easytier", git = "https://github.com/EasyTier/rust-tun", features = [
++tun = { package = "tun-easytier", path = "../../upstream-rust-tun", features = [
+     "async",
+ ], optional = true }
+ # for net ns
+@@ -290,6 +290,8 @@ windows = { version = "0.62.2", features = [
      "Win32_System_Variant",
      "Win32_Networking_WinSock",
      "Win32_System_IO",
 +    "Win32_System_LibraryLoader",
++    "Win32_System_SystemInformation",
  ] }
  encoding = "0.2"
  winreg = "0.52"
@@ -24,6 +46,275 @@ index 710bb4a..630ac08 100644
    rpc_portal:
      en: "rpc portal address to listen for management. 0 means random port, 12345 means listen on 12345 of localhost, 0.0.0.0:12345 means listen on 12345 of all interfaces. default is 0 and will try 15888 first"
      zh-CN: "用于管理的RPC门户地址。0表示随机端口，12345表示在localhost的12345上监听，0.0.0.0:12345表示在所有接口的12345上监听。默认是0，首先尝试15888"
+diff --git a/easytier/src/common/ifcfg/mod.rs b/easytier/src/common/ifcfg/mod.rs
+index 3c2b20b..621082c 100644
+--- a/easytier/src/common/ifcfg/mod.rs
++++ b/easytier/src/common/ifcfg/mod.rs
+@@ -166,6 +166,8 @@ pub type IfConfiger = DummyIfConfiger;
+ 
+ #[cfg(target_os = "windows")]
+ pub use windows::RegistryManager;
++#[cfg(target_os = "windows")]
++pub use windows::{check_owned_subnet, owned_interface_guid};
+ 
+ #[cfg(target_os = "linux")]
+ pub(crate) fn list_ipv6_route_messages()
+diff --git a/easytier/src/common/ifcfg/win/luid.rs b/easytier/src/common/ifcfg/win/luid.rs
+index 6740544..c510ec8 100644
+--- a/easytier/src/common/ifcfg/win/luid.rs
++++ b/easytier/src/common/ifcfg/win/luid.rs
+@@ -710,7 +710,7 @@ impl InterfaceLuid {
+         Ok(())
+     }
+ 
+-    fn try_set_mtu(&self, family: ADDRESS_FAMILY, mut mtu: u32) -> Result<(), NETIO_STATUS> {
++    pub(crate) fn try_set_mtu(&self, family: ADDRESS_FAMILY, mut mtu: u32) -> Result<(), NETIO_STATUS> {
+         let mut row = MIB_IPINTERFACE_ROW {
+             Family: family,
+             InterfaceLuid: self.luid,
+diff --git a/easytier/src/common/ifcfg/windows.rs b/easytier/src/common/ifcfg/windows.rs
+index db3ca51..dbcbd6d 100644
+--- a/easytier/src/common/ifcfg/windows.rs
++++ b/easytier/src/common/ifcfg/windows.rs
+@@ -51,15 +51,23 @@ fn format_win_error(error: u32) -> String {
+ 
+ impl WindowsIfConfiger {
+     pub fn get_interface_index(name: &str) -> Option<u32> {
++        if crate::common::owned_network::enabled() {
++            return Self::interface_luid(name).ok()?.get_interface().ok().map(|row| row.InterfaceIndex);
++        }
+         crate::arch::windows::find_interface_index(name).ok()
+     }
+ 
++    fn interface_luid(name: &str) -> Result<InterfaceLuid, Error> {
++        if crate::common::owned_network::enabled() {
++            return Ok(InterfaceLuid::new(crate::common::owned_network::bound_luid(name)?));
++        }
++        let index = Self::get_interface_index(name).ok_or(Error::NotFound)?;
++        InterfaceLuid::luid_from_index(index).map_err(|_| anyhow::anyhow!("interface identity unavailable").into())
++    }
++
+     #[tracing::instrument(err, ret)]
+     async fn add_ip_address(name: &str, addr: Ipv4Inet) -> Result<(), Error> {
+-        let if_index = Self::get_interface_index(name).ok_or(Error::NotFound)?;
+-        let luid = InterfaceLuid::luid_from_index(if_index).map_err(|e| {
+-            anyhow::anyhow!("Failed to get interface luid: {}", format_win_error(e))
+-        })?;
++        let luid = Self::interface_luid(name)?;
+         luid.add_ipv4_address(&addr)
+             .map_err(|e| anyhow::anyhow!("Failed to add IPv4 address: {}", format_win_error(e)))?;
+         Ok(())
+@@ -67,12 +75,7 @@ impl WindowsIfConfiger {
+ 
+     #[tracing::instrument(err, ret)]
+     async fn remove_ip_address(name: &str, addr: Option<Ipv4Inet>) -> Result<(), Error> {
+-        let Some(if_index) = Self::get_interface_index(name) else {
+-            return Err(Error::NotFound);
+-        };
+-        let luid = InterfaceLuid::luid_from_index(if_index).map_err(|e| {
+-            anyhow::anyhow!("Failed to get interface luid: {}", format_win_error(e))
+-        })?;
++        let luid = Self::interface_luid(name)?;
+         if let Some(addr) = addr {
+             luid.delete_ipv4_address(&addr).map_err(|e| {
+                 anyhow::anyhow!("Failed to delete IPv4 address: {}", format_win_error(e))
+@@ -133,13 +136,13 @@ impl WindowsIfConfiger {
+ 
+     #[tracing::instrument(err, ret)]
+     async fn set_interface_mtu(name: &str, mtu: u32) -> Result<(), Error> {
+-        let Some(if_index) = Self::get_interface_index(name) else {
+-            return Err(Error::NotFound);
++        let luid = Self::interface_luid(name)?;
++        let result = if crate::common::owned_network::enabled() {
++            luid.try_set_mtu(winapi::shared::ws2def::AF_INET as _, mtu)
++        } else {
++            luid.set_iface_config(mtu)
+         };
+-        let luid = InterfaceLuid::luid_from_index(if_index).map_err(|e| {
+-            anyhow::anyhow!("Failed to get interface luid: {}", format_win_error(e))
+-        })?;
+-        luid.set_iface_config(mtu).map_err(|e| {
++        result.map_err(|e| {
+             anyhow::anyhow!("Failed to set interface config: {}", format_win_error(e))
+         })?;
+         Ok(())
+@@ -147,12 +150,7 @@ impl WindowsIfConfiger {
+ 
+     #[tracing::instrument(err, ret)]
+     async fn add_ipv6_address(name: &str, addr: Ipv6Inet) -> Result<(), Error> {
+-        let Some(if_index) = Self::get_interface_index(name) else {
+-            return Err(Error::NotFound);
+-        };
+-        let luid = InterfaceLuid::luid_from_index(if_index).map_err(|e| {
+-            anyhow::anyhow!("Failed to get interface luid: {}", format_win_error(e))
+-        })?;
++        let luid = Self::interface_luid(name)?;
+         luid.add_ipv6_address(&addr)
+             .map_err(|e| anyhow::anyhow!("Failed to add IPv6 address: {}", format_win_error(e)))?;
+         Ok(())
+@@ -160,12 +158,7 @@ impl WindowsIfConfiger {
+ 
+     #[tracing::instrument(err, ret)]
+     async fn remove_ipv6_address(name: &str, addr: Option<Ipv6Inet>) -> Result<(), Error> {
+-        let Some(if_index) = Self::get_interface_index(name) else {
+-            return Err(Error::NotFound);
+-        };
+-        let luid = InterfaceLuid::luid_from_index(if_index).map_err(|e| {
+-            anyhow::anyhow!("Failed to get interface luid: {}", format_win_error(e))
+-        })?;
++        let luid = Self::interface_luid(name)?;
+         if let Some(addr) = addr {
+             luid.delete_ipv6_address(&addr).map_err(|e| {
+                 anyhow::anyhow!("Failed to delete IPv6 address: {}", format_win_error(e))
+@@ -188,12 +181,7 @@ impl IfConfiguerTrait for WindowsIfConfiger {
+         cidr_prefix: u8,
+         cost: Option<i32>,
+     ) -> Result<(), Error> {
+-        let Some(if_index) = Self::get_interface_index(name) else {
+-            return Err(Error::NotFound);
+-        };
+-        let luid = InterfaceLuid::luid_from_index(if_index).map_err(|e| {
+-            anyhow::anyhow!("Failed to get interface luid: {}", format_win_error(e))
+-        })?;
++        let luid = Self::interface_luid(name)?;
+ 
+         luid.add_routes_ipv4([RouteDataIpv4 {
+             destination: Ipv4Inet::new(address, cidr_prefix).unwrap(),
+@@ -210,12 +198,7 @@ impl IfConfiguerTrait for WindowsIfConfiger {
+         address: Ipv4Addr,
+         cidr_prefix: u8,
+     ) -> Result<(), Error> {
+-        let Some(if_index) = Self::get_interface_index(name) else {
+-            return Err(Error::NotFound);
+-        };
+-        let luid = InterfaceLuid::luid_from_index(if_index).map_err(|e| {
+-            anyhow::anyhow!("Failed to get interface luid: {}", format_win_error(e))
+-        })?;
++        let luid = Self::interface_luid(name)?;
+         luid.delete_route_ipv4(
+             &Ipv4Inet::new(address, cidr_prefix).unwrap(),
+             &Ipv4Addr::UNSPECIFIED,
+@@ -281,13 +264,7 @@ impl IfConfiguerTrait for WindowsIfConfiger {
+         cidr_prefix: u8,
+         cost: Option<i32>,
+     ) -> Result<(), Error> {
+-        let Some(if_index) = Self::get_interface_index(name) else {
+-            return Err(Error::NotFound);
+-        };
+-
+-        let luid = InterfaceLuid::luid_from_index(if_index).map_err(|e| {
+-            anyhow::anyhow!("Failed to get interface luid: {}", format_win_error(e))
+-        })?;
++        let luid = Self::interface_luid(name)?;
+ 
+         luid.add_routes_ipv6([RouteDataIpv6 {
+             destination: Ipv6Inet::new(address, cidr_prefix).unwrap(),
+@@ -304,13 +281,7 @@ impl IfConfiguerTrait for WindowsIfConfiger {
+         address: Ipv6Addr,
+         cidr_prefix: u8,
+     ) -> Result<(), Error> {
+-        let Some(if_index) = Self::get_interface_index(name) else {
+-            return Err(Error::NotFound);
+-        };
+-
+-        let luid = InterfaceLuid::luid_from_index(if_index).map_err(|e| {
+-            anyhow::anyhow!("Failed to get interface luid: {}", format_win_error(e))
+-        })?;
++        let luid = Self::interface_luid(name)?;
+ 
+         luid.delete_route_ipv6(
+             &Ipv6Inet::new(address, cidr_prefix).unwrap(),
+@@ -323,6 +294,77 @@ impl IfConfiguerTrait for WindowsIfConfiger {
+ 
+ pub struct RegistryManager;
+ 
++pub fn owned_interface_guid(luid: u64) -> io::Result<String> {
++    let guid = InterfaceLuid::new(luid).get_guid().map_err(|e| io::Error::from_raw_os_error(e as _))?;
++    Ok(format!("{{{:08x}-{:04x}-{:04x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}}}",
++        guid.Data1, guid.Data2, guid.Data3, guid.Data4[0], guid.Data4[1], guid.Data4[2],
++        guid.Data4[3], guid.Data4[4], guid.Data4[5], guid.Data4[6], guid.Data4[7]))
++}
++
++fn overlaps(a: Ipv4Inet, b: Ipv4Inet) -> bool {
++    let prefix = a.network_length().min(b.network_length());
++    let mask = u32::MAX.checked_shl(32 - prefix as u32).unwrap_or(0);
++    u32::from(a.address()) & mask == u32::from(b.address()) & mask
++}
++
++pub fn check_owned_subnet(candidate: Ipv4Inet) -> io::Result<()> {
++    use super::win::types::convert_sockaddr_to_ipv4addr;
++    use winapi::shared::{netioapi::*, ws2def::AF_INET};
++    let own_luids: Vec<u64> = crate::common::owned_network::current_luids();
++    unsafe {
++        let mut addresses = std::ptr::null_mut();
++        let result = GetUnicastIpAddressTable(AF_INET as _, &mut addresses);
++        if result != 0 { return Err(io::Error::from_raw_os_error(result as _)); }
++        let mut conflict = false;
++        let mut invalid = false;
++        for i in 0..(*addresses).NumEntries as usize {
++            let row = &*(*addresses).Table.as_ptr().add(i);
++            if !own_luids.contains(&row.InterfaceLuid.Value) {
++                let addr = convert_sockaddr_to_ipv4addr(row.Address.Ipv4());
++                match Ipv4Inet::new(addr, row.OnLinkPrefixLength) {
++                    Ok(subnet) => conflict |= overlaps(candidate, subnet),
++                    Err(_) => invalid = true,
++                }
++            }
++        }
++        FreeMibTable(addresses as _);
++        if invalid { return Err(io::Error::other("invalid existing IPv4 subnet")); }
++        let mut routes = std::ptr::null_mut();
++        let result = GetIpForwardTable2(AF_INET as _, &mut routes);
++        if result != 0 { return Err(io::Error::from_raw_os_error(result as _)); }
++        for i in 0..(*routes).NumEntries as usize {
++            let row = &*(*routes).Table.as_ptr().add(i);
++            if row.DestinationPrefix.PrefixLength != 0 && !own_luids.contains(&row.InterfaceLuid.Value) {
++                let addr = convert_sockaddr_to_ipv4addr(row.DestinationPrefix.Prefix.Ipv4());
++                match Ipv4Inet::new(addr, row.DestinationPrefix.PrefixLength) {
++                    Ok(subnet) => conflict |= overlaps(candidate, subnet),
++                    Err(_) => invalid = true,
++                }
++            }
++        }
++        FreeMibTable(routes as _);
++        if invalid { return Err(io::Error::other("invalid existing IPv4 route")); }
++        if conflict { return Err(io::Error::other("owned subnet conflicts with existing network")); }
++    }
++    Ok(())
++}
++
++#[cfg(test)]
++mod owned_tests {
++    use super::*;
++
++    #[test]
++    fn candidate_subnet_conflicts_include_broad_routes_and_same_subnets() {
++        let candidate = "10.126.126.1/24".parse().unwrap();
++        for conflict in ["10.126.126.20/24", "10.0.0.0/8", "10.126.126.129/25", "10.126.126.1/32"] {
++            assert!(overlaps(candidate, conflict.parse().unwrap()));
++        }
++        for independent in ["192.168.1.1/24", "10.126.125.1/24", "10.126.127.1/24"] {
++            assert!(!overlaps(candidate, independent.parse().unwrap()));
++        }
++    }
++}
++
+ impl RegistryManager {
+     pub const IPV4_TCPIP_INTERFACE_PREFIX: &str =
+         r"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\";
+diff --git a/easytier/src/common/mod.rs b/easytier/src/common/mod.rs
+index e323465..cc20415 100644
+--- a/easytier/src/common/mod.rs
++++ b/easytier/src/common/mod.rs
+@@ -21,6 +21,8 @@ pub mod log;
+ pub mod machine_id;
+ pub mod netns;
+ pub mod network;
++#[cfg(target_os = "windows")]
++pub mod owned_network;
+ pub mod os_info;
+ pub mod stats_manager;
+ pub mod stun;
 diff --git a/easytier/src/common/network.rs b/easytier/src/common/network.rs
 index 9097ad6..026c534 100644
 --- a/easytier/src/common/network.rs
@@ -51,11 +342,274 @@ index 9097ad6..026c534 100644
              }
          }
      }
+diff --git a/easytier/src/common/owned_network.rs b/easytier/src/common/owned_network.rs
+new file mode 100644
+index 0000000..a54a06a
+--- /dev/null
++++ b/easytier/src/common/owned_network.rs
+@@ -0,0 +1,247 @@
++use std::{collections::HashMap, io, sync::{Arc, Mutex, OnceLock}, time::Duration};
++
++use tokio::{io::AsyncWriteExt, net::windows::named_pipe::NamedPipeClient};
++use windows::Win32::System::SystemInformation::GetTickCount64;
++
++use super::config::ConfigLoader;
++
++const MAX_SAFE: u64 = (1 << 53) - 1;
++static STATE: OnceLock<Arc<Mutex<State>>> = OnceLock::new();
++
++#[derive(Clone, serde::Serialize)]
++#[serde(rename_all = "camelCase")]
++struct Projection {
++    version: u8,
++    run_id: String,
++    status: &'static str,
++    nic_generation: u64,
++    sequence: u64,
++    tick: u64,
++    luid: u64,
++}
++
++struct State {
++    run_id: String,
++    generation: u64,
++    retired_generation: u64,
++    sequence: u64,
++    latest: Option<Projection>,
++    bindings: HashMap<String, u64>,
++    failed: bool,
++}
++
++impl State {
++    fn new() -> Self {
++        Self { run_id: uuid::Uuid::new_v4().simple().to_string(), generation: 0, retired_generation: 0, sequence: 0,
++            latest: None, bindings: HashMap::new(), failed: false }
++    }
++
++    fn reserve(&mut self) -> (u64, String) {
++        self.generation = self.generation.checked_add(1).filter(|v| *v <= MAX_SAFE)
++            .expect("owned NIC generation exhausted");
++        (self.generation, format!("or_{}_{}", &self.run_id[..12], self.generation))
++    }
++
++    fn bind(&mut self, generation: u64, label: &str, luid: u64) -> io::Result<()> {
++        if luid == 0 || generation != self.generation || generation <= self.retired_generation || self.bindings.contains_key(label) {
++            return Err(io::Error::other("invalid owned NIC binding"));
++        }
++        self.bindings.insert(label.to_owned(), luid);
++        self.latest = Some(Projection { version: 1, run_id: self.run_id.clone(), status: "created",
++            nic_generation: generation, sequence: 0, tick: 0, luid });
++        Ok(())
++    }
++
++    fn ready(&mut self, generation: u64, luid: u64) {
++        if luid == 0 || generation != self.generation || generation <= self.retired_generation { return; }
++        self.latest = Some(Projection { version: 1, run_id: self.run_id.clone(), status: "ready",
++            nic_generation: generation, sequence: 0, tick: 0, luid });
++    }
++
++    fn frame(&mut self, tick: u64) -> io::Result<Option<Vec<u8>>> {
++        if self.failed { return Err(io::Error::other("owned network failed")); }
++        let Some(projection) = self.latest.as_mut() else { return Ok(None); };
++        self.sequence = self.sequence.checked_add(1).filter(|v| *v <= MAX_SAFE)
++            .ok_or_else(|| io::Error::other("owned state exhausted"))?;
++        projection.sequence = self.sequence;
++        projection.tick = tick;
++        let body = serde_json::to_vec(projection).map_err(io::Error::other)?;
++        if body.len() > 512 || tick == 0 || tick > MAX_SAFE { return Err(io::Error::other("owned state invalid")); }
++        let mut frame = (body.len() as u32).to_le_bytes().to_vec();
++        frame.extend_from_slice(&body);
++        Ok(Some(frame))
++    }
++
++    fn revoke(&mut self, generation: u64) {
++        self.retired_generation = self.retired_generation.max(generation);
++        if let Some(latest) = self.latest.as_mut() && latest.nic_generation == generation {
++            latest.status = "revoked";
++        }
++    }
++}
++
++pub fn enabled() -> bool { STATE.get().is_some() }
++
++pub fn fail() {
++    if let Some(state) = STATE.get() {
++        let mut state = state.lock().unwrap();
++        let generation = state.generation;
++        state.revoke(generation);
++        state.failed = true;
++    }
++}
++
++pub fn revoke_current() {
++    if let Some(state) = STATE.get() {
++        let mut state = state.lock().unwrap();
++        let generation = state.generation;
++        state.revoke(generation);
++    }
++}
++
++pub fn bound_luid(label: &str) -> io::Result<u64> {
++    STATE.get().and_then(|s| s.lock().unwrap().bindings.get(label).copied())
++        .ok_or_else(|| io::Error::other("unbound owned interface"))
++}
++
++pub fn current_luids() -> Vec<u64> {
++    STATE.get().map(|s| s.lock().unwrap().bindings.values().copied().collect()).unwrap_or_default()
++}
++
++pub struct Lease { generation: u64, label: String, luid: u64 }
++
++impl Lease {
++    pub fn new() -> Option<Self> {
++        let mut state = STATE.get()?.lock().unwrap();
++        let (generation, label) = state.reserve();
++        Some(Self { generation, label, luid: 0 })
++    }
++
++    pub fn label(&self) -> &str { &self.label }
++
++    pub fn bind(&mut self, luid: u64) -> io::Result<()> {
++        let mut state = STATE.get().unwrap().lock().unwrap();
++        state.bind(self.generation, &self.label, luid)?;
++        self.luid = luid;
++        Ok(())
++    }
++
++    pub fn ready(&self) {
++        let mut state = STATE.get().unwrap().lock().unwrap();
++        state.ready(self.generation, self.luid);
++    }
++}
++
++impl Drop for Lease {
++    fn drop(&mut self) {
++        let mut state = STATE.get().unwrap().lock().unwrap();
++        state.revoke(self.generation);
++        state.bindings.remove(&self.label);
++    }
++}
++
++pub fn start(handle: usize) -> io::Result<tokio::task::JoinHandle<io::Result<()>>> {
++    if handle == 0 || handle == usize::MAX { return Err(io::Error::other("invalid owned state handle")); }
++    // The helper passes one exclusive, overlapped pipe writer through its explicit handle list.
++    let mut pipe = unsafe { NamedPipeClient::from_raw_handle(handle as _) }?;
++    let state = Arc::new(Mutex::new(State::new()));
++    STATE.set(state.clone()).map_err(|_| io::Error::other("owned state already initialized"))?;
++    Ok(tokio::spawn(async move {
++        loop {
++            let frame = state.lock().unwrap().frame(unsafe { GetTickCount64() })?;
++            if let Some(frame) = frame {
++                tokio::time::timeout(Duration::from_secs(2), pipe.write_all(&frame)).await
++                    .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "owned state blocked"))??;
++            }
++            tokio::time::sleep(Duration::from_secs(1)).await;
++        }
++    }))
++}
++
++pub fn validate_config(config: &impl ConfigLoader) -> anyhow::Result<()> {
++    let flags = config.get_flags();
++    if !config.get_dhcp() || config.get_ipv4().is_some() || config.get_ipv6().is_some() ||
++        !config.get_proxy_cidrs().is_empty() || !config.get_exit_nodes().is_empty() ||
++        config.get_routes().is_some_and(|r| !r.is_empty()) || config.get_vpn_portal_config().is_some() ||
++        config.get_socks5_portal().is_some() || !config.get_port_forwards().is_empty() ||
++        flags.enable_ipv6 || flags.accept_dns || !flags.disable_upnp || !flags.private_mode || flags.enable_exit_node ||
++        flags.proxy_forward_by_system || flags.no_tun || flags.use_smoltcp || !flags.enable_encryption ||
++        flags.enable_udp_broadcast_relay || flags.enable_kcp_proxy || flags.enable_quic_proxy ||
++        config.get_ipv6_public_addr_provider() || config.get_ipv6_public_addr_auto() ||
++        config.get_ipv6_public_addr_prefix().is_some() {
++        anyhow::bail!("invalid owned network policy");
++    }
++    Ok(())
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn projection_is_bounded_monotonic_and_generation_scoped() {
++        let mut state = State::new();
++        let first_lease = state.reserve();
++        state.bind(first_lease.0, &first_lease.1, 123).unwrap();
++        let created = state.frame(1000).unwrap().unwrap();
++        let body: serde_json::Value = serde_json::from_slice(&created[4..]).unwrap();
++        assert_eq!(body["status"], "created");
++        state.ready(first_lease.0, 123);
++        let ready = state.frame(2000).unwrap().unwrap();
++        let body: serde_json::Value = serde_json::from_slice(&ready[4..]).unwrap();
++        assert_eq!(body["status"], "ready");
++        state.revoke(first_lease.0);
++        state.ready(first_lease.0, 123);
++        let revoked = state.frame(3000).unwrap().unwrap();
++        let body: serde_json::Value = serde_json::from_slice(&revoked[4..]).unwrap();
++        assert_eq!(body["status"], "revoked");
++        assert!(state.bind(first_lease.0, &first_lease.1, 123).is_err());
++        let next_lease = state.reserve();
++        assert_ne!(first_lease.1, next_lease.1);
++        assert_eq!(next_lease.0, 2);
++        state.bind(next_lease.0, &next_lease.1, u64::MAX).unwrap();
++        assert!(state.bind(next_lease.0, &next_lease.1, 456).is_err());
++        state.ready(next_lease.0, u64::MAX);
++        state.revoke(1);
++        let first = state.frame(5000).unwrap().unwrap();
++        assert!(first.len() <= 516);
++        let body: serde_json::Value = serde_json::from_slice(&first[4..]).unwrap();
++        assert_eq!(u32::from_le_bytes(first[..4].try_into().unwrap()) as usize, first.len() - 4);
++        assert_eq!(body["status"], "ready");
++        assert_eq!(body["sequence"], 4);
++        assert_eq!(body["luid"], u64::MAX);
++        assert_eq!(body["tick"], 5000);
++        state.revoke(2);
++        let next = state.frame(6000).unwrap().unwrap();
++        let body: serde_json::Value = serde_json::from_slice(&next[4..]).unwrap();
++        assert_eq!(body["sequence"], 5);
++        assert_eq!(body["status"], "revoked");
++        state.failed = true;
++        assert!(state.frame(7000).is_err());
++    }
++
++    #[test]
++    fn owned_policy_rejects_static_or_extended_network_configuration() {
++        use super::super::config::TomlConfigLoader;
++        let config = TomlConfigLoader::default();
++        assert!(validate_config(&config).is_err());
++        config.set_dhcp(true);
++        let mut flags = config.get_flags();
++        flags.enable_ipv6 = false;
++        flags.disable_upnp = true;
++        flags.private_mode = true;
++        config.set_flags(flags);
++        assert!(validate_config(&config).is_ok());
++        let mut flags = config.get_flags();
++        flags.private_mode = false;
++        config.set_flags(flags.clone());
++        assert!(validate_config(&config).is_err());
++        flags.private_mode = true;
++        config.set_flags(flags);
++        config.set_ipv4(Some("10.0.0.1/24".parse().unwrap()));
++        assert!(validate_config(&config).is_err());
++        config.set_ipv4(None);
++        config.set_ipv6_public_addr_auto(true);
++        assert!(validate_config(&config).is_err());
++    }
++}
 diff --git a/easytier/src/core.rs b/easytier/src/core.rs
-index 8587513..bd5e814 100644
+index 8587513..d899c13 100644
 --- a/easytier/src/core.rs
 +++ b/easytier/src/core.rs
-@@ -760,6 +760,9 @@ struct LoggingOptions {
+@@ -86,6 +86,9 @@ fn dump_profile(_cur_allocated: usize) {
+ #[derive(Parser, Debug)]
+ #[command(name = "easytier-core", author, version = EASYTIER_VERSION , about, long_about = None)]
+ struct Cli {
++    #[cfg(target_os = "windows")]
++    #[arg(long, hide = true)]
++    owned_state_handle: Option<usize>,
+     #[arg(
+         short = 'w',
+         long,
+@@ -760,6 +763,9 @@ struct LoggingOptions {
  
  #[derive(Parser, Debug)]
  struct RpcPortalOptions {
@@ -65,7 +619,32 @@ index 8587513..bd5e814 100644
      #[arg(
          short,
          long,
-@@ -1337,13 +1340,19 @@ async fn run_main(cli: Cli) -> anyhow::Result<()> {
+@@ -1333,17 +1339,43 @@ fn win_service_main(arg: Vec<std::ffi::OsString>) {
+ 
+ async fn run_main(cli: Cli) -> anyhow::Result<()> {
+     defer!(dump_profile(0););
+-    log::init(&cli.logging_options, true)?;
++    #[cfg(target_os = "windows")]
++    let owned_task = if let Some(handle) = cli.owned_state_handle {
++        if cli.config_server.is_some() || cli.config_dir.is_some() || cli.daemon ||
++            !cli.rpc_portal_options.disable_rpc || !cli.disable_env_parsing ||
++            cli.network_options.secure_mode != Some(true) ||
++            cli.config_file.as_ref() != Some(&vec![PathBuf::from("-")]) {
++            anyhow::bail!("invalid owned network invocation");
++        }
++        Some(crate::common::owned_network::start(handle)?)
++    } else { None };
++    #[cfg(target_os = "windows")]
++    let owned_signal = async move {
++        if let Some(task) = owned_task { task.await.map_err(std::io::Error::other)? } else { std::future::pending().await }
++    };
++    #[cfg(not(target_os = "windows"))]
++    let owned_signal = std::future::pending::<std::io::Result<()>>();
++    #[cfg(target_os = "windows")]
++    let is_owned = crate::common::owned_network::enabled();
++    #[cfg(not(target_os = "windows"))]
++    let is_owned = false;
++    if !is_owned { log::init(&cli.logging_options, true)?; }
  
      let manager = Arc::new(NetworkInstanceManager::new().with_config_path(cli.config_dir.clone()));
  
@@ -92,7 +671,26 @@ index 8587513..bd5e814 100644
  
      let _web_client = if let Some(config_server_url_s) = cli.config_server.as_ref() {
          let wc = web_client::run_web_client(
-@@ -1642,6 +1651,24 @@ async fn validate_config(cli: &Cli) -> anyhow::Result<()> {
+@@ -1452,6 +1484,8 @@ async fn run_main(cli: Cli) -> anyhow::Result<()> {
+             control.permission,
+             cfg.dump()
+         );
++        #[cfg(target_os = "windows")]
++        if is_owned { crate::common::owned_network::validate_config(&cfg)?; }
+         manager.run_network_instance(cfg, true, control)?;
+     }
+ 
+@@ -1480,6 +1514,9 @@ async fn run_main(cli: Cli) -> anyhow::Result<()> {
+     let sigterm = std::future::pending::<()>();
+ 
+     tokio::select! {
++        _ = owned_signal => {
++            anyhow::bail!("owned state channel stopped");
++        }
+         _ = manager.wait() => {
+             let infos = manager.collect_network_infos().await?;
+             if infos
+@@ -1642,6 +1679,24 @@ async fn validate_config(cli: &Cli) -> anyhow::Result<()> {
  mod tests {
      use super::*;
  
@@ -151,11 +749,57 @@ index 03cf30b..1acea71 100644
 +async fn run() -> std::process::ExitCode {
      core::main().await
  }
+diff --git a/easytier/src/instance/instance.rs b/easytier/src/instance/instance.rs
+index 0f00908..ac6c5f6 100644
+--- a/easytier/src/instance/instance.rs
++++ b/easytier/src/instance/instance.rs
+@@ -760,6 +760,8 @@ impl Instance {
+         arc_nic_ctx: ArcNicCtx,
+         packet_recv: Arc<Mutex<PacketRecvChanReceiver>>,
+     ) {
++        #[cfg(target_os = "windows")]
++        crate::common::owned_network::revoke_current();
+         #[cfg(feature = "magic-dns")]
+         if let Some(old_ctx) = arc_nic_ctx.lock().await.take()
+             && let Some(dns_runner) = old_ctx.magic_dns
+@@ -884,6 +886,15 @@ impl Instance {
+                     continue;
+                 }
+ 
++                #[cfg(target_os = "windows")]
++                if crate::common::owned_network::enabled() {
++                    if let Some(candidate) = candidate_ipv4_addr {
++                        if crate::common::ifcfg::check_owned_subnet(candidate).is_err() {
++                            crate::common::owned_network::fail();
++                            return;
++                        }
++                    }
++                }
+                 let last_ip = current_dhcp_ip;
+                 tracing::debug!(
+                     ?current_dhcp_ip,
+@@ -912,6 +923,11 @@ impl Instance {
+                             nic_closed_notifier.clone(),
+                         );
+                         if let Err(e) = new_nic_ctx.run(Some(ip), global_ctx_c.get_ipv6()).await {
++                            #[cfg(target_os = "windows")]
++                            if crate::common::owned_network::enabled() {
++                                crate::common::owned_network::fail();
++                                return;
++                            }
+                             tracing::error!(
+                                 ?current_dhcp_ip,
+                                 ?candidate_ipv4_addr,
 diff --git a/easytier/src/instance/virtual_nic.rs b/easytier/src/instance/virtual_nic.rs
-index 1faa1fd..25cdb09 100644
+index 1faa1fd..69bd148 100644
 --- a/easytier/src/instance/virtual_nic.rs
 +++ b/easytier/src/instance/virtual_nic.rs
-@@ -246,24 +246,6 @@ pub struct VirtualNic {
+@@ -243,32 +243,18 @@ pub struct VirtualNic {
+     global_ctx: ArcGlobalCtx,
+ 
+     ifname: Option<String>,
++    #[cfg(target_os = "windows")]
++    owned: Option<crate::common::owned_network::Lease>,
      ifcfg: Box<dyn IfConfiguerTrait + Send + Sync + 'static>,
  }
  
@@ -180,7 +824,14 @@ index 1faa1fd..25cdb09 100644
  impl VirtualNic {
      pub fn new(global_ctx: ArcGlobalCtx) -> Self {
          Self {
-@@ -528,21 +510,6 @@ impl VirtualNic {
+             global_ctx,
+             ifname: None,
++            #[cfg(target_os = "windows")]
++            owned: crate::common::owned_network::Lease::new(),
+             ifcfg: Box::new(IfConfiger {}),
+         }
+     }
+@@ -528,22 +514,9 @@ impl VirtualNic {
          {
              let dev_name = self.global_ctx.get_flags().dev_name;
  
@@ -199,10 +850,49 @@ index 1faa1fd..25cdb09 100644
 -                Err(e) => tracing::error!("An error occurred: {}", e),
 -            }
 -
-             if !dev_name.is_empty() {
+-            if !dev_name.is_empty() {
++            if let Some(owned) = self.owned.as_ref() {
++                config.tun_name(owned.label());
++            } else if !dev_name.is_empty() {
                  config.tun_name(&dev_name);
              } else {
-@@ -692,29 +659,6 @@ impl VirtualNic {
+                 use rand::distributions::Distribution as _;
+@@ -566,6 +539,7 @@ impl VirtualNic {
+ 
+             config.platform_config(|config| {
+                 config.skip_config(true);
++                config.create_only(self.owned.is_some());
+                 config.ring_cap(Some(std::cmp::min(
+                     config.min_ring_cap() * 32,
+                     config.max_ring_cap(),
+@@ -621,9 +595,13 @@ impl VirtualNic {
+ 
+     pub async fn create_dev(&mut self) -> Result<Box<dyn Tunnel>, Error> {
+         let dev = self.create_tun().await?;
++        #[cfg(target_os = "windows")]
++        if let Some(owned) = self.owned.as_mut() { owned.bind(dev.adapter_luid())?; }
+ 
+         #[cfg(not(target_os = "freebsd"))]
+         let ifname = dev.tun_name()?;
++        #[cfg(target_os = "windows")]
++        let ifname = self.owned.as_ref().map(|o| o.label().to_string()).unwrap_or(ifname);
+ 
+         #[cfg(target_os = "freebsd")]
+         let mut ifname = dev.tun_name()?;
+@@ -644,7 +622,11 @@ impl VirtualNic {
+ 
+         #[cfg(target_os = "windows")]
+         {
+-            if let Ok(guid) = RegistryManager::find_interface_guid(&ifname) {
++            if let Some(owned) = self.owned.as_ref() {
++                let guid = crate::common::ifcfg::owned_interface_guid(crate::common::owned_network::bound_luid(owned.label())?)?;
++                RegistryManager::disable_dynamic_updates(&guid)?;
++                RegistryManager::disable_netbios(&guid)?;
++            } else if let Ok(guid) = RegistryManager::find_interface_guid(&ifname) {
+                 if let Err(e) = RegistryManager::disable_dynamic_updates(&guid) {
+                     tracing::error!(
+                         "Failed to disable dhcp for interface {} {}: {}",
+@@ -692,29 +674,6 @@ impl VirtualNic {
  
          self.ifname = Some(ifname.to_owned());
  
@@ -232,7 +922,16 @@ index 1faa1fd..25cdb09 100644
          Ok(Box::new(ft))
      }
  
-@@ -1342,12 +1286,6 @@ impl NicCtx {
+@@ -1338,16 +1297,15 @@ impl NicCtx {
+         ipv4_addr: Option<cidr::Ipv4Inet>,
+         ipv6_addr: Option<cidr::Ipv6Inet>,
+     ) -> Result<(), Error> {
++        #[cfg(target_os = "windows")]
++        if crate::common::owned_network::enabled() {
++            let ip = ipv4_addr.ok_or_else(|| anyhow::anyhow!("owned IPv4 candidate unavailable"))?;
++            crate::common::ifcfg::check_owned_subnet(ip)?;
++        }
+         let tunnel = {
              let mut nic = self.nic.lock().await;
              match nic.create_dev().await {
                  Ok(ret) => {
@@ -245,6 +944,18 @@ index 1faa1fd..25cdb09 100644
                      #[cfg(any(
                          all(target_os = "macos", not(feature = "macos-ne")),
                          target_os = "freebsd"
+@@ -1389,6 +1347,11 @@ impl NicCtx {
+             self.assign_ipv6_to_tun_device(ipv6_addr).await?;
+         }
+ 
++        #[cfg(target_os = "windows")]
++        if crate::common::owned_network::enabled() {
++            if let Some(owned) = self.nic.lock().await.owned.as_ref() { owned.ready(); }
++            return Ok(());
++        }
+         self.run_proxy_cidrs_route_updater().await?;
+         self.run_public_ipv6_route_updater().await?;
+         // Keep the updater running so runtime config patches can enable auto mode
 diff --git a/easytier/src/tunnel/fake_tcp/netfilter/mod.rs b/easytier/src/tunnel/fake_tcp/netfilter/mod.rs
 index 9817bfb..920080b 100644
 --- a/easytier/src/tunnel/fake_tcp/netfilter/mod.rs

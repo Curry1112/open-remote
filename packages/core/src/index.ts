@@ -4,7 +4,7 @@ import type {LocalConfig, Peer, StreamProfile} from './types.ts';
 export * from './types.ts';
 
 export function defaultConfig(): LocalConfig {
-  return {serverUrl: 'http://127.0.0.1:8787', deviceName: hostname(), address: '', network: 'easytier',
+  return {serverUrl: 'http://127.0.0.1:8787', deviceName: hostname(), address: '', network: 'easytier', networkMode: 'external',
     moonlightPath: '', sunshinePath: '', easytierPath: '', tailscalePath: '', startAtLogin: false,
     profile: {app: 'Desktop', resolution: '1920x1080', fps: 60, bitrate: 20, codec: 'auto', fullscreen: true}};
 }
@@ -44,11 +44,15 @@ export function validateConfig(value: unknown): LocalConfig {
   if (typeof c.deviceName !== 'string' || !c.deviceName.trim() || c.deviceName.length > 80 || /[\x00-\x1f]/.test(c.deviceName)) throw new Error('设备名称应为 1–80 字');
   if (c.address !== '') validateAddress(c.address);
   if (!['easytier','tailscale','manual'].includes(c.network)) throw new Error('网络类型无效');
+  const networkMode = c.networkMode ?? 'external';
+  if (!['external','owned'].includes(networkMode)) throw new Error('网络模式无效');
+  if (networkMode === 'owned' && c.network !== 'easytier') throw new Error('应用管理的网络仅支持 EasyTier');
+  if (networkMode === 'owned' && c.address !== '') throw new Error('应用管理的网络地址由运行状态提供');
   for (const key of ['moonlightPath','sunshinePath','easytierPath','tailscalePath'] as const) {
     if (typeof c[key] !== 'string' || c[key].length > 1024 || /[\x00-\x1f]/.test(c[key])) throw new Error('组件路径无效');
   }
   if (typeof c.startAtLogin !== 'boolean') throw new Error('启动设置无效');
-  return {serverUrl, deviceName:c.deviceName.trim(), address:c.address, network:c.network,
+  return {serverUrl, deviceName:c.deviceName.trim(), address:c.address, network:c.network, networkMode,
     moonlightPath:c.moonlightPath, sunshinePath:c.sunshinePath, easytierPath:c.easytierPath, tailscalePath:c.tailscalePath,
     startAtLogin:c.startAtLogin, profile:validateProfile(c.profile)};
 }

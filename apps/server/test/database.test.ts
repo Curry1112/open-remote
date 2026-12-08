@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { createApp } from '../src/index.js';
-import { openDatabase } from '../src/database.js';
+import { applyV1ToV2, openDatabase } from '../src/database.js';
 
 // Historical schema, with the same newline cooking as the original JavaScript template literal.
 const legacySchema = (await readFile(new URL('./fixtures/legacy-schema.sql', import.meta.url), 'utf8')).replaceAll('\r\n', '\n');
@@ -46,18 +47,18 @@ function snapshot(databasePath: string, includeRows = false) {
       version: db.prepare('PRAGMA user_version').get()!.user_version,
       journal: db.prepare('PRAGMA journal_mode').get()!.journal_mode,
       objects: db.prepare(objectsSql).all(),
-      rows: includeRows ? tables.map(name => db.prepare(`SELECT * FROM ${name} ORDER BY rowid`).all()) : [],
+      rows: includeRows ? tables.map(name => db.prepare(`SELECT * FROM ${name} ORDER BY rowid`).all().map(row => Object.fromEntries(Object.entries(row)))) : [],
     };
   } finally { db.close(); }
 }
 
-test('new disk database is stamped version 1 with the original tables and indexes', async t => {
+test('new disk database is stamped version 2 with the original tables and indexes', async t => {
   const f = await fixture(t);
   const app = await f.open();
   assert.equal((await app.inject('/health')).statusCode, 200);
   await app.close();
   const saved = snapshot(f.databasePath);
-  assert.equal(saved.version, 1);
+  assert.equal(saved.version, 2);
   assert.equal(saved.journal, 'wal');
   assert.equal(saved.objects.filter(row => row.type === 'table').length, 7);
   assert.equal(saved.objects.filter(row => row.type === 'index').length, 4);
@@ -66,7 +67,7 @@ test('new disk database is stamped version 1 with the original tables and indexe
 test('memory database is versioned and keeps connection constraints', () => {
   const db = openDatabase(':memory:');
   try {
-    assert.equal(db.prepare('PRAGMA user_version').get()!.user_version, 1);
+    assert.equal(db.prepare('PRAGMA user_version').get()!.user_version, 2);
     assert.equal(db.prepare('PRAGMA foreign_keys').get()!.foreign_keys, 1);
     assert.equal(db.prepare('PRAGMA busy_timeout').get()!.timeout, 5000);
     assert.throws(() => db.exec("INSERT INTO auth_tokens VALUES ('orphan', 'missing-user', 9999999999999, 1)"), /FOREIGN KEY constraint failed/);
@@ -78,10 +79,10 @@ test('empty unversioned disk database initializes normally', async t => {
   f.seed('PRAGMA user_version = 0');
   const app = await f.open();
   await app.close();
-  assert.equal(snapshot(f.databasePath).version, 1);
+  assert.equal(snapshot(f.databasePath).version, 2);
 });
 
-test('exact legacy database adoption preserves every table and stored object', async t => {
+test('exact legacy database adoption migrates to version 2 and preserves every row', async t => {
   const f = await fixture(t);
   f.seed(`${legacySchema}
     INSERT INTO users VALUES ('owner', 'owner', 'hash-1', 'salt-1', 1), ('guest', 'guest', 'hash-2', 'salt-2', 2);
@@ -97,10 +98,65 @@ test('exact legacy database adoption preserves every table and stored object', a
   const app = await f.open();
   await app.close();
   const after = snapshot(f.databasePath, true);
-  assert.equal(after.version, 1);
+  assert.equal(after.version, 2);
   assert.equal(after.journal, 'wal');
-  assert.deepEqual(after.objects, before.objects);
-  assert.deepEqual(after.rows, before.rows);
+  assert.equal(after.objects.filter(row => row.type === 'table').length, 7);
+  assert.equal(after.objects.filter(row => row.type === 'index').length, 4);
+  const expectedRows = before.rows.map((rows, index) => index === tables.indexOf('devices')
+    ? rows.map(row => ({ ...row, network_generation: null, network_sequence: 0, network_closed: 0 })) : rows);
+  assert.deepEqual(after.rows, expectedRows);
+});
+
+test('version 1 legacy database migrates once and reopens at version 2', async t => {
+  const f = await fixture(t);
+  f.seed(`${legacySchema}
+    INSERT INTO users VALUES ('owner', 'owner', 'hash-1', 'salt-1', 1);
+    PRAGMA user_version = 1;
+  `);
+  const app = await f.open();
+  await app.close();
+  assert.equal(snapshot(f.databasePath).version, 2);
+  const reopened = await f.open();
+  await reopened.close();
+  assert.equal(snapshot(f.databasePath).version, 2);
+});
+
+test('concurrent opener accepts a database migrated while waiting for its write lock', async t => {
+  const f = await fixture(t);
+  f.seed(`${legacySchema} PRAGMA user_version = 1;`);
+  const first = new DatabaseSync(f.databasePath);
+  first.exec('BEGIN IMMEDIATE');
+  const second = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', `
+    import { DatabaseSync } from 'node:sqlite';
+    const { openDatabase } = await import(process.argv[2]);
+    const exec = DatabaseSync.prototype.exec;
+    DatabaseSync.prototype.exec = function(sql) {
+      if (sql === 'BEGIN IMMEDIATE') process.send('waiting-for-lock');
+      return exec.call(this, sql);
+    };
+    try {
+      const db = openDatabase(process.argv[1]);
+      db.close();
+    } catch (error) {
+      console.error(error);
+      process.exitCode = 1;
+    } finally { process.disconnect(); }
+  `, f.databasePath, new URL('../src/database.ts', import.meta.url).href], { stdio: ['ignore', 'ignore', 'pipe', 'ipc'] });
+  let errorOutput = '';
+  assert.ok(second.stderr);
+  second.stderr.setEncoding('utf8').on('data', chunk => { errorOutput += chunk; });
+  const exited = once(second, 'exit');
+  try {
+    assert.deepEqual(await once(second, 'message', { signal: AbortSignal.timeout(10_000) }), ['waiting-for-lock', undefined]);
+    applyV1ToV2(first);
+    first.exec('COMMIT');
+    assert.deepEqual(await exited, [0, null], errorOutput);
+  } finally {
+    first.close();
+    if (second.exitCode === null) second.kill();
+    await exited;
+  }
+  assert.equal(snapshot(f.databasePath).version, 2);
 });
 
 test('version 1 reopens with SQLite statistics', async t => {
@@ -110,11 +166,16 @@ test('version 1 reopens with SQLite statistics', async t => {
   f.seed('ANALYZE');
   const reopened = await f.open();
   await reopened.close();
-  assert.equal(snapshot(f.databasePath).version, 1);
+  assert.equal(snapshot(f.databasePath).version, 2);
 });
 
 const rejected = [
-  { name: 'newer version', schema: legacySchema, version: 2 },
+  { name: 'newer version', schema: legacySchema, version: 3 },
+  { name: 'version 2 with legacy schema', schema: legacySchema, version: 2 },
+  { name: 'version 1 with migrated schema', schema: `${legacySchema}
+    ALTER TABLE devices ADD COLUMN network_generation INTEGER;
+    ALTER TABLE devices ADD COLUMN network_sequence INTEGER NOT NULL DEFAULT 0;
+  `, version: 1 },
   { name: 'negative version', schema: legacySchema, version: -1 },
   { name: 'empty version 1', schema: '', version: 1 },
   { name: 'unrelated unversioned database', schema: 'CREATE TABLE unrelated (value TEXT)', version: 0 },
@@ -149,7 +210,7 @@ test('read-only preflight refuses hot-journal recovery without changing the inco
   execFileSync(process.execPath, ['--input-type=module', '-e', `
     import { DatabaseSync } from 'node:sqlite';
     const db = new DatabaseSync(process.argv[1]);
-    db.exec('PRAGMA journal_mode = DELETE; PRAGMA cache_size = 8; CREATE TABLE unrelated (value BLOB); INSERT INTO unrelated VALUES (zeroblob(300000)); PRAGMA user_version = 2;');
+    db.exec('PRAGMA journal_mode = DELETE; PRAGMA cache_size = 8; CREATE TABLE unrelated (value BLOB); INSERT INTO unrelated VALUES (zeroblob(300000)); PRAGMA user_version = 3;');
     db.exec('BEGIN IMMEDIATE; UPDATE unrelated SET value = zeroblob(400000);');
     process.exit(0);
   `, f.databasePath], { stdio: ['ignore', 'pipe', 'pipe'] });
@@ -162,4 +223,20 @@ test('read-only preflight refuses hot-journal recovery without changing the inco
     assert.deepEqual(await readFile(f.databasePath), bytes);
     assert.deepEqual(await readFile(journalPath), journal);
   }
+});
+
+test('migration failure rolls back added columns and version', async () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    db.exec(`${legacySchema} PRAGMA user_version = 1; BEGIN IMMEDIATE;`);
+    const { applyV1ToV2 } = await import('../src/database.js');
+    const { constants } = await import('node:sqlite');
+    db.setAuthorizer(action => action === constants.SQLITE_ALTER_TABLE ? constants.SQLITE_DENY : constants.SQLITE_OK);
+    assert.throws(() => applyV1ToV2(db), /not authorized|authorization/i);
+    db.exec('ROLLBACK');
+    assert.equal(db.prepare('PRAGMA user_version').get()!.user_version, 1);
+    for (const column of ['network_generation', 'network_sequence', 'network_closed']) {
+      assert.equal(db.prepare("SELECT 1 FROM pragma_table_info('devices') WHERE name = ?").get(column), undefined);
+    }
+  } finally { db.close(); }
 });

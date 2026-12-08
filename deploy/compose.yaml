@@ -14,6 +14,9 @@ services:
       PORT: "8787"
       DATABASE_PATH: /data/open-remote.sqlite
       REGISTRATION_CODE: ${REGISTRATION_CODE:?Set a private REGISTRATION_CODE in deploy/.env}
+      EASYTIER_NETWORK_NAME: ${OPEN_REMOTE_NETWORK_NAME:-}
+      EASYTIER_NETWORK_SECRET: ${OPEN_REMOTE_NETWORK_SECRET:-}
+      EASYTIER_BOOTSTRAP_PEERS: ${OPEN_REMOTE_NETWORK_BOOTSTRAP_PEERS:-}
     expose:
       - "8787"
     networks:

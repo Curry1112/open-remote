@@ -8,6 +8,7 @@ import type {ComponentStatus,LocalConfig} from '@open-remote/core';
 import {Controller} from './controller.ts';
 import {inspect,execute,checkExecutable} from './components.ts';
 import {FileEngine} from './file-engine.ts';
+import {NetworkEngine,NetworkEngineError,parseNetworkBrokerLocation} from './network-engine.ts';
 
 if(process.env.OPEN_REMOTE_DATA_DIR&&!app.isPackaged)app.setPath('userData',process.env.OPEN_REMOTE_DATA_DIR);
 app.setName('Open Remote');
@@ -38,6 +39,10 @@ function handle(name:string,operation:(...args:any[])=>unknown) {
     trusted(event);
     if(quitting)throw new Error('程序正在退出，请稍后重新打开。');
     if(name==='state')return controller.snapshot();
+    if(name==='joinNetwork'||name==='leaveNetwork') {
+      if(args.length)throw new Error('网络操作不接受参数。');
+      if(name==='leaveNetwork')return operation();
+    }
     pendingOperations++;
     const task=busy.then(()=>operation(...args)).finally(()=>{pendingOperations--;});
     busy=task.catch(()=>{});
@@ -62,7 +67,12 @@ async function start() {
     encryptString:value=>safeStorage.encryptString(value),decryptString:value=>safeStorage.decryptString(value),
   });
   const fileEngine=new FileEngine(join(app.isPackaged?process.resourcesPath:app.getAppPath(),'engines',`open-remote-transfer${process.platform==='win32'?'.exe':''}`));
-  controller=new Controller({store,inspect,execute,files:fileEngine,launch:(file,args)=>{
+  const networkEngine=new NetworkEngine(async()=>{
+    if(process.platform!=='win32'||process.arch!=='x64')throw new NetworkEngineError('deployment-unavailable');
+    const locator=join(app.isPackaged?process.resourcesPath:app.getAppPath(),'engines','open-remote-network-helper.exe');
+    return parseNetworkBrokerLocation(await execute(locator,['locate-v1']));
+  });
+  controller=new Controller({store,inspect,execute,files:fileEngine,network:networkEngine,launch:(file,args)=>{
     const child=spawn(file,args,{shell:false,windowsHide:true,stdio:'ignore'});
     let exitHandler:((code:number|null,error?:Error)=>void)|null=null;
     child.once('error',error=>exitHandler?.(null,error));
@@ -104,6 +114,7 @@ async function start() {
   });
   handle('authenticate',(input)=>controller.authenticate(input));
   handle('logout',()=>controller.logout());handle('enroll',()=>controller.enroll());
+  handle('joinNetwork',()=>controller.joinNetwork());handle('leaveNetwork',()=>controller.leaveNetwork());
   handle('share',value=>controller.share(id(value)));handle('claim',code=>controller.claim(code));
   handle('revoke',value=>controller.revoke(id(value)));handle('remove',value=>controller.remove(id(value)));
   handle('request',value=>controller.request(id(value)));handle('decide',(value,approve)=>controller.decide(id(value),approve));
@@ -191,6 +202,7 @@ async function start() {
     if(quitting&&timer===null)return;
     quitting=true;
     if(timer)clearInterval(timer);timer=null;
-    void busy.then(()=>controller.shutdown()).finally(()=>{tray?.destroy();cleanupComplete=true;app.quit();});
+    const leaving=controller.leaveNetwork();
+    void Promise.all([busy,leaving]).then(()=>controller.shutdown()).finally(()=>{tray?.destroy();cleanupComplete=true;app.quit();});
   });
 }

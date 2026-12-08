@@ -59,6 +59,7 @@ try {
         'TestPatchBindings', 'TestManifest', 'TestDescriptorPolicy',
         'TestFixtureDescriptor', 'TestSetupInventory', 'TestSetupStreamRecords',
         'TestHelperProtocol', 'TestHelperIdentity', 'TestHelperPipePolicy',
+        'TestJoinProtocol', 'TestJoinProtocolFrameBodiesAreStrictJSON', 'TestJoinPolicy', 'TestJoinOwnedSnapshot',
         'TestInstalledFixture', 'TestInstalledFixture/ordinary-user'
     )
     foreach ($name in $requiredPayloadTests) {

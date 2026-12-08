@@ -52,8 +52,8 @@ jobs:
           cache-dependency-path: engines/network/go.sum
       - name: Verify patch bindings before the core build
         run: go -C engines/network test -mod=readonly -run '^TestPatchBindings$' -count=1 -v
-      - name: Verify helper protocol, identity and pipe policy before the core build
-        run: go -C engines/network test -mod=readonly -gcflags=all=-d=checkptr=2 -run '^(TestHelperProtocol|TestHelperIdentity|TestHelperPipePolicy)$' -count=1 -v
+      - name: Verify helper and join protocols, identity and pipe policy before the core build
+        run: go -C engines/network test -mod=readonly -gcflags=all=-d=checkptr=2 -run '^(TestHelperProtocol|TestHelperIdentity|TestHelperPipePolicy|TestJoinProtocol|TestJoinProtocolFrameBodiesAreStrictJSON|TestJoinPolicy|TestJoinOwnedSnapshot)$' -count=1 -v
       - name: Verify native fixture descriptor before the core build
         run: go -C engines/network test -mod=readonly -run '^TestFixtureDescriptor$' -count=1 -v
         env:
@@ -64,6 +64,13 @@ jobs:
           repository: EasyTier/EasyTier
           ref: 8428a89d2dabc94c97d370ec607c6ca142473626
           path: local/upstream-easytier-v2.6.4
+          persist-credentials: false
+      - name: Check out pinned rust-tun source for the owned adapter patch
+        uses: actions/checkout@v6
+        with:
+          repository: EasyTier/rust-tun
+          ref: 12378839e7985283df0e4fb536b7137230356db5
+          path: local/upstream-rust-tun
           persist-credentials: false
       - name: Install pinned Rust toolchain
         run: rustup toolchain install 1.95.0 --profile minimal --target x86_64-pc-windows-msvc

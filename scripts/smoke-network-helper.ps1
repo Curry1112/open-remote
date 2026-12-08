@@ -103,7 +103,7 @@ try {
     $env:OPEN_REMOTE_NETWORK_TEST_PASSWORD = $password
     $env:OPEN_REMOTE_NETWORK_TEST_SID = $ownedUserSid.Value
     $password = $null
-    $testOutput = @(& $testBinary '-test.v' '-test.count=1' '-test.timeout=180s' '-test.run=^(TestHelperFixture|TestHelperChildFixture)$' 2>&1)
+    $testOutput = @(& $testBinary '-test.v' '-test.count=1' '-test.timeout=240s' '-test.run=^(TestHelperFixture|TestHelperChildFixture|TestJoinNative)$' 2>&1)
     $testExitCode = $LASTEXITCODE
     $testOutput | ForEach-Object { Write-Host $_ }
     $report = $testOutput -join "`n"
@@ -122,7 +122,11 @@ try {
         'restricted-medium-no-write-dac', 'restricted-medium-no-write-owner',
         'restricted-medium-owner-rights', 'low-integrity-write-denied', 'exact-cleanup'
     )
-    $required = @('TestHelperFixture', 'TestHelperChildFixture') + @($requiredHelperCases | ForEach-Object { "TestHelperFixture/$_" })
+    $requiredJoinCases = @('protected-locate', 'broker-cancel-before-auth', 'no-peer-waits-and-leave-is-honest',
+        'core-is-owned-by-kill-on-close-job', 'private-state-writer-is-overlapped-and-bounded')
+    $required = @('TestHelperFixture', 'TestHelperChildFixture', 'TestJoinNative') +
+        @($requiredHelperCases | ForEach-Object { "TestHelperFixture/$_" }) +
+        @($requiredJoinCases | ForEach-Object { "TestJoinNative/$_" })
     foreach ($name in $required) {
         if ($report -notmatch "(?m)^\s*--- PASS: $([regex]::Escape($name)) \(") {
             throw "Required network helper test did not pass: $name"

@@ -74,7 +74,7 @@ func embeddedSetup() (map[string][]byte, setupInventory, error) {
 			return nil, setupInventory{}, errors.New("embedded setup file digest differs from build manifest")
 		}
 	}
-	if inventory.Files["easytier-windows.patch"] != patchSHA256 {
+	if inventory.Files["easytier-windows.patch"] != patchSHA256 || inventory.Files["rust-tun-owned.patch"] != rustTunPatchSHA256 {
 		return nil, setupInventory{}, errors.New("embedded setup patch differs from fixed source")
 	}
 	return data, inventory, nil

@@ -11,6 +11,7 @@ services:
       - ${EASYTIER_NETWORK_NAME:?Set a private EASYTIER_NETWORK_NAME}
       - --network-secret
       - ${EASYTIER_NETWORK_SECRET:?Set a strong EASYTIER_NETWORK_SECRET}
+      - --secure-mode
       - --listeners
       - tcp://0.0.0.0:11010
       - udp://0.0.0.0:11010

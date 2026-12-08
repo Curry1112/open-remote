@@ -2,7 +2,7 @@
 
 基于成熟开源组件的 Windows 远程控制与桌面串流整合项目。提供自己的账户、设备、分享授权、连接审批和桌面入口，媒体由已有 Apollo / Sunshine 与 Moonlight 处理，组网复用 EasyTier / Tailscale。
 
-**当前状态（2026-12-08）：管理服务、Electron 界面和 Windows x64 安装包已构建，账户与权限流程已有自动测试，双向单文件已通过真实本机 relay 和 Windows Electron 收发验证，Linux 服务镜像已在 GitHub CI 构建、启动并通过健康检查。一次性 Windows CI 已实际完成按用户安装、打包态桌面检查、同版本覆盖、卸载及保留加密状态后的重装；独立网络 helper bootstrap 与十一文件 setup 各 31 个原生子例也已通过。应用内自动入网尚未实现，真实 UAC、双端串流、跨版本升级/回退、登录自启、既有驱动共存及公网 TLS/中继部署仍待验收，当前产物是开发测试版。**
+**当前状态（2026-12-08）：管理服务、Electron 界面和 Windows x64 安装包已构建，账户与权限流程已有自动测试，双向单文件已通过真实本机 relay 和 Windows Electron 收发验证，Linux 服务镜像已有健康检查证据。此前一次性 Windows CI 已验证按用户安装、同版本覆盖、卸载保留数据、重装，以及独立 helper bootstrap 与 setup。应用内自动入网的服务、界面和 broker/helper 源码已接通，新增原生路径和双节点验收按[验证记录](docs/validation.md)单独跟踪；此前成功不代表本次 join 已通过。真实 UAC、双端串流、跨版本升级/回退、登录自启、既有驱动共存及公网 TLS/中继部署仍待验收，当前产物是开发测试版。**
 
 ## 已实现与边界
 
@@ -71,7 +71,7 @@ npm run package:win
 
 `npm run smoke:installer` 仅供一次性 GitHub 托管 Windows runner 在打包后执行。它实际安装并启动生成的 EXE，复用完整桌面烟测，再核对同版本重装、普通卸载清理和保留凭据后的重新打开；脚本拒绝普通开发机及自托管 runner。本轮打包态桌面 16 项、安装生命周期 8 项均通过；重开只证明离线加密状态可读，不证明服务令牌仍有效。真实结果和边界见[验证记录](docs/validation.md)，数据保留方式见[安装说明](docs/deployment.md#windows-安装与数据保留)。
 
-独立的 `Network core` CI 用固定源码构建带最小 Windows 补丁的 EasyTier core/CLI，再验证真实 TUN/地址/路由、两轮自有 loopback RPC 与第三轮禁 RPC、DLL 搜索、强制终止清理及无关配置保护。准确代码 head `6ff18b2` 另已通过受保护 helper bootstrap 和十一文件 setup 各 31 个原生子例，含 restricted-medium 权限与精确清理。构建和运行脚本均拒绝普通开发机与 self-hosted runner；不要伪造 runner 环境变量在现有电脑执行。网络程序不进入当前安装包，也不作为该 CI 的二进制 artifact 上传。此项为应用自有入网的前置验证，实际结果及范围见[验证记录 P17](docs/validation.md)；helper 已有提权启动实现，但真实 UAC/linked-token 仍未验收，也尚未提供桌面入网或双端网络连接。
+独立的 `Network core` CI 用固定源码构建带 Windows 补丁的 EasyTier core/CLI，再验证真实 TUN/地址/路由、禁 RPC、DLL 搜索、强制终止清理及无关配置保护；owned 模式另固定 rust-tun create-only 与实际 LUID 投影。准确代码 head `6ff18b2` 已通过受保护 helper bootstrap 和十一文件 setup 各 31 个原生子例，含 restricted-medium 权限与精确清理。构建和运行脚本拒绝普通开发机与 self-hosted runner；不要伪造 runner 环境变量在现有电脑执行。桌面构建仅增加定位受保护安装的 helper 入口，EasyTier core/CLI 与驱动仍由独立 setup 提供，网络 CI 不上传载荷。默认和旧配置继续使用现有网络，用户主动加入才走新增流程；真实 UAC/linked-token、两台隔离 Windows 互通和媒体仍须验收，见[验证记录](docs/validation.md)和[验收前置条件](docs/superpowers/plans/2026-12-08-owned-network-acceptance-prerequisites.md)。
 
 ## 网络与授权限制
 

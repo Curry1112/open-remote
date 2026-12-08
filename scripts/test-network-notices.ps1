@@ -26,7 +26,8 @@ function Read-VerifiedUrl([string]$Url, [string]$Sha256) {
     return ,$fullText
 }
 function Assert-GitWorkspace([string]$Root, [string]$Commit) {
-    if ($Root -cne $fixture -or $Commit -cne '5eb28f7a686858eea4f4933534ed989d3b71dc2a' -or $case -ceq 'git-workspace-mismatch') {
+    $expectedCommit = if ($case -clike 'patched-tun*') { '12378839e7985283df0e4fb536b7137230356db5' } else { '5eb28f7a686858eea4f4933534ed989d3b71dc2a' }
+    if ($Root -cne $fixture -or $Commit -cne $expectedCommit -or $case -ceq 'git-workspace-mismatch') {
         throw 'Fixed Git workspace differs.'
     }
     $script:gitChecks++
@@ -57,9 +58,9 @@ foreach ($target in $linkTargets) {
 }
 $passed.Add("EasyTier license symlink target preserves exact path across separators ($($linkTargets.Count) inputs)")
 try {
-    foreach ($case in @('fixed-source', 'changed-source', 'missing-source', 'unknown-package', 'unknown-version', 'metadata-mismatch', 'wrong-origin', 'known-pointer', 'changed-pointer', 'unknown-pointer', 'bad-download', 'known-git', 'wrong-git-ref', 'git-workspace-mismatch')) {
+    foreach ($case in @('fixed-source', 'changed-source', 'missing-source', 'unknown-package', 'unknown-version', 'metadata-mismatch', 'wrong-origin', 'known-pointer', 'changed-pointer', 'unknown-pointer', 'bad-download', 'known-git', 'wrong-git-ref', 'git-workspace-mismatch', 'patched-tun', 'patched-tun-wrong-path', 'patched-tun-wrong-version', 'patched-tun-wrong-origin', 'patched-tun-changed-source')) {
         [IO.File]::WriteAllBytes($sourceFile, $sourceBytes)
-        if ($case -eq 'changed-source') { [IO.File]::AppendAllText($sourceFile, 'changed') }
+        if ($case -in @('changed-source', 'patched-tun-changed-source')) { [IO.File]::AppendAllText($sourceFile, 'changed') }
         if ($case -eq 'missing-source') { Remove-Item -LiteralPath $sourceFile }
         if ($case -match 'pointer') { [IO.File]::WriteAllBytes($pointerFile, $pointerBytes) }
         if ($case -eq 'changed-pointer') { [IO.File]::AppendAllText($pointerFile, 'changed') }
@@ -86,6 +87,17 @@ try {
             default { $knownId }
         }
         $package = @{ name = 'fixture'; version = '1.0.0'; manifest_path = $manifestPath; license_file = $null }
+        if ($case -clike 'patched-tun*') {
+            $rustTunPath = if ($case -ceq 'patched-tun-wrong-path') { Join-Path $fixture 'unreviewed' } else { $fixture }
+            $rustTunCommit = '12378839e7985283df0e4fb536b7137230356db5'
+            $package.name = 'tun-easytier'
+            $package.version = if ($case -ceq 'patched-tun-wrong-version') { '1.1.2' } else { '1.1.1' }
+            $artifactId = 'path+' + ([uri]::new($fixture + [IO.Path]::DirectorySeparatorChar)).AbsoluteUri.TrimEnd('/') + "#tun-easytier@$($package.version)"
+            if ($case -ceq 'patched-tun-wrong-origin') { $artifactId = 'registry+https://github.com/rust-lang/crates.io-index#tun-easytier@1.1.1' }
+            $registrySupplements = @{
+                'open-remote-patched-rust-tun#tun-easytier@1.1.1' = @{ checks = $checks; embedded = @('source.rs'); pointers = @(); notices = @() }
+            }
+        }
         if ($case -ceq 'unknown-package') { $package.name = 'unknown' }
         if ($case -ceq 'unknown-version') { $package.version = '2.0.0' }
         $artifacts = @{ $manifestPath = @{ package_id = $artifactId } }
@@ -109,8 +121,13 @@ try {
             if ($caught -ne '' -or $gitChecks -ne 1 -or $downloads -ne 0 -or $noticeSections.Count -ne 1) {
                 throw "Fixed Git artifact did not pass its workspace verifier: $caught"
             }
+        } elseif ($case -ceq 'patched-tun') {
+            if ($caught -ne '' -or $gitChecks -ne 1 -or $downloads -ne 0 -or $noticeSections.Count -ne 1 -or
+                (Get-ByteHash $noticeSections["Cargo $artifactId / source.rs"]) -cne (Get-ByteHash $sourceBytes)) {
+                throw "Patched rust-tun source path or embedded full notice was not verified: $caught"
+            }
         } elseif ($caught -eq '') { throw "Invalid notice case accepted: $case" }
-        if ($case -notin @('fixed-source', 'known-pointer', 'known-git', 'unknown-pointer') -and
+        if ($case -notin @('fixed-source', 'known-pointer', 'known-git', 'unknown-pointer', 'patched-tun') -and
             ($downloads -ne 0 -or $noticeSections.Count -ne 0)) { throw "Invalid source was collected or downloaded before rejection: $case" }
         $expectedRefusal = switch ($case) {
             { $_ -in @('unknown-package', 'unknown-version') } { 'No full notice material for compiled package:*' }
@@ -120,6 +137,8 @@ try {
             'git-workspace-mismatch' { 'Fixed Git workspace differs.' }
             'unknown-pointer' { 'Unresolved notice link:*' }
             'bad-download' { 'Supplement download SHA256 differs.' }
+            { $_ -in @('patched-tun-wrong-path', 'patched-tun-wrong-version', 'patched-tun-wrong-origin') } { 'Compiled rust-tun must come from the fixed patched source checkout.' }
+            'patched-tun-changed-source' { 'Pinned registry notice source differs:*' }
             default { '' }
         }
         if ($expectedRefusal -ne '' -and $caught -cnotlike $expectedRefusal) { throw "Wrong refusal for ${case}: $caught" }

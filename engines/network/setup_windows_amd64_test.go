@@ -227,8 +227,8 @@ func TestSetupFixture(t *testing.T) {
 			t.Fatal("cannot close installed payload")
 		}
 		entries, err := os.ReadDir(target)
-		if err != nil || len(entries) != 11 {
-			t.Fatal("setup did not install exactly eleven files")
+		if err != nil || len(entries) != len(setupNames) {
+			t.Fatal("setup did not install exactly the embedded files")
 		}
 		for _, name := range setupNames {
 			want, readErr := os.ReadFile(filepath.Join(os.Getenv("GITHUB_WORKSPACE"), "engines", "network", "setup-payload", name))
@@ -428,7 +428,7 @@ func TestSetupFixture(t *testing.T) {
 			calls := 0
 			err := install(func(file *os.File, data []byte) error {
 				calls++
-				if calls == 1 && filepath.Base(file.Name()) != "easytier-core.exe" || calls == 11 && filepath.Base(file.Name()) != "build.json" {
+				if calls == 1 && filepath.Base(file.Name()) != "easytier-core.exe" || calls == len(setupNames) && filepath.Base(file.Name()) != "build.json" {
 					t.Error("core must be written first and build manifest last")
 				}
 				directoryHandle, err := fixtureOpen(target, windows.FILE_READ_ATTRIBUTES|windows.READ_CONTROL)
@@ -486,8 +486,8 @@ func TestSetupFixture(t *testing.T) {
 				t.Fatal("install did not reach injected failure")
 			}
 			if fault == "postverify" {
-				if calls != 11 || !strings.Contains(err.Error(), "payload file digest differs from build manifest") {
-					t.Fatalf("all eleven writes must complete before actual corrupt-payload verification fails: writes=%d: %v", calls, err)
+				if calls != len(setupNames) || !strings.Contains(err.Error(), "payload file digest differs from build manifest") {
+					t.Fatalf("all embedded writes must complete before actual corrupt-payload verification fails: writes=%d: %v", calls, err)
 				}
 			} else if calls != 1 {
 				t.Fatalf("install continued after an injected write failure: %d writes", calls)

@@ -21,6 +21,15 @@ test('command targets cannot be switches, shell commands, URLs, paths or control
 test('stream profile and remote service URL are trust boundaries', () => {
   const config = defaultConfig();
   assert.doesNotThrow(() => validateConfig(config));
+  assert.equal(config.networkMode, 'external');
+  const {networkMode: _networkMode, ...legacyConfig} = config;
+  assert.equal(validateConfig(legacyConfig).networkMode, 'external');
+  assert.equal(validateConfig({...config, networkMode: 'owned'}).networkMode, 'owned');
+  assert.throws(() => validateConfig({...config, networkMode: 'owned', address: '10.42.0.2'}), /运行状态/);
+  for (const network of ['manual', 'tailscale'] as const) {
+    assert.throws(() => validateConfig({...config, networkMode: 'owned', network}), /EasyTier/);
+  }
+  assert.throws(() => validateConfig({...config, networkMode: 'invalid' as any}), /网络模式/);
   assert.throws(() => validateConfig({...config, serverUrl: 'http://cloud.example.com'}), /HTTPS/);
   assert.throws(() => validateConfig({...config, serverUrl: 'https://user:secret@cloud.example.com'}), /地址/);
   assert.throws(() => validateConfig({...config, profile: {...config.profile, bitrate: 501}}), /码率/);

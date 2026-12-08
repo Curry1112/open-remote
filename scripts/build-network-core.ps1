@@ -7,13 +7,22 @@ if (-not $IsWindows -or $env:GITHUB_ACTIONS -ne 'true' -or
 }
 
 $upstreamCommit = '8428a89d2dabc94c97d370ec607c6ca142473626'
+$patchSha256 = '93a5dcffe1840d21a296f855e1af05d9ddd7dfcf97d21e04b404b1aadb584e7d'
+$rustTunCommit = '12378839e7985283df0e4fb536b7137230356db5'
+$rustTunPatchSha256 = 'dcf50176220d55351967e340012fb096b91390b4d831214d904b7d0b06ac04f9'
 $protocSha256 = 'd7a207fb6eec0e4b1b6613be3b7d11905375b6fd1147a071116eb8e9f24ac53b'
 $wintunSha256 = 'e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce'
 $repoPath = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $sourcePath = Join-Path $repoPath 'local/upstream-easytier-v2.6.4'
 $patchPath = Join-Path $repoPath 'engines/network/easytier-windows.patch'
+$rustTunPath = Join-Path $repoPath 'local/upstream-rust-tun'
+$rustTunPatchPath = Join-Path $repoPath 'engines/network/rust-tun-owned.patch'
 $outputPath = Join-Path $repoPath 'local/network-core'
 
+if ((Get-FileHash -LiteralPath $patchPath -Algorithm SHA256).Hash.ToLowerInvariant() -cne $patchSha256 -or
+    (Get-FileHash -LiteralPath $rustTunPatchPath -Algorithm SHA256).Hash.ToLowerInvariant() -cne $rustTunPatchSha256) {
+    throw 'Network source patch digest differs from the reviewed fixed patches.'
+}
 $headCommit = & git -C $sourcePath rev-parse HEAD
 if ($LASTEXITCODE -ne 0 -or $headCommit -cne $upstreamCommit) {
     throw 'EasyTier source commit does not match the pinned upstream commit.'
@@ -24,16 +33,31 @@ if ($LASTEXITCODE -ne 0 -or $sourceStatus) {
 }
 $patchStat = @(& git -C $sourcePath apply --numstat -- $patchPath)
 if ($LASTEXITCODE -ne 0) { throw 'Could not inspect the network core patch.' }
-$expectedPaths = @('easytier/Cargo.toml', 'easytier/locales/app.yml', 'easytier/src/common/network.rs', 'easytier/src/core.rs', 'easytier/src/easytier-core.rs', 'easytier/src/instance/virtual_nic.rs', 'easytier/src/tunnel/fake_tcp/netfilter/mod.rs')
+$expectedPaths = @('Cargo.lock', 'easytier/Cargo.toml', 'easytier/locales/app.yml', 'easytier/src/common/ifcfg/mod.rs', 'easytier/src/common/ifcfg/win/luid.rs', 'easytier/src/common/ifcfg/windows.rs', 'easytier/src/common/mod.rs', 'easytier/src/common/network.rs', 'easytier/src/common/owned_network.rs', 'easytier/src/core.rs', 'easytier/src/easytier-core.rs', 'easytier/src/instance/instance.rs', 'easytier/src/instance/virtual_nic.rs', 'easytier/src/tunnel/fake_tcp/netfilter/mod.rs')
 $patchPaths = @($patchStat | ForEach-Object {
     if ($_ -cnotmatch '^[0-9]+\t[0-9]+\t(.+)$') { throw 'Network core patch must only contain source text changes.' }
     $Matches[1]
 } | Sort-Object)
 if ($patchPaths.Count -ne $expectedPaths.Count -or ($patchPaths -join "`n") -cne ($expectedPaths -join "`n")) {
-    throw 'Network core patch must only change the seven reviewed source files.'
+    throw 'Network core patch must only change the reviewed source and lock files.'
 }
 & git -C $sourcePath apply --check -- $patchPath
 if ($LASTEXITCODE -ne 0) { throw 'Network core patch does not apply to the pinned source.' }
+$rustTunHead = & git -C $rustTunPath rev-parse HEAD
+if ($LASTEXITCODE -ne 0 -or $rustTunHead -cne $rustTunCommit) { throw 'rust-tun commit differs from the pinned source.' }
+$rustTunStatus = & git -C $rustTunPath status --porcelain --untracked-files=all
+if ($LASTEXITCODE -ne 0 -or $rustTunStatus) { throw 'rust-tun source checkout must be clean.' }
+$rustTunStat = @(& git -C $rustTunPath apply --numstat -- $rustTunPatchPath)
+if ($LASTEXITCODE -ne 0) { throw 'Could not inspect the rust-tun patch.' }
+$rustTunPatchPaths = @($rustTunStat | ForEach-Object {
+    if ($_ -cnotmatch '^[0-9]+\t[0-9]+\t(.+)$') { throw 'rust-tun patch must contain source text changes.' }
+    $Matches[1]
+} | Sort-Object)
+if (($rustTunPatchPaths -join "`n") -cne "src/platform/windows/device.rs`nsrc/platform/windows/mod.rs`nsrc/platform/windows/select_adapter.rs") {
+    throw 'rust-tun patch must only change the reviewed Windows device, configuration and selection files.'
+}
+& git -C $rustTunPath apply --check -- $rustTunPatchPath
+if ($LASTEXITCODE -ne 0) { throw 'rust-tun patch does not apply to the pinned source.' }
 
 $wintunPath = Join-Path $sourcePath 'easytier/third_party/x86_64/wintun.dll'
 if ((Get-FileHash -LiteralPath $wintunPath -Algorithm SHA256).Hash.ToLowerInvariant() -cne $wintunSha256) {
@@ -69,6 +93,21 @@ if (-not (Test-Path -LiteralPath $env:PROTOC -PathType Leaf)) {
 
 & git -C $sourcePath apply -- $patchPath
 if ($LASTEXITCODE -ne 0) { throw 'Network core patch application failed.' }
+& git -C $sourcePath add --intent-to-add -- easytier/src/common/owned_network.rs
+if ($LASTEXITCODE -ne 0) { throw 'Could not record the reviewed new core source file.' }
+& git -C $rustTunPath apply -- $rustTunPatchPath
+if ($LASTEXITCODE -ne 0) { throw 'rust-tun patch application failed.' }
+& git -C $rustTunPath add --intent-to-add -- src/platform/windows/select_adapter.rs
+if ($LASTEXITCODE -ne 0) { throw 'Could not record the reviewed adapter selection source file.' }
+$adapterTests = Join-Path $protocPath 'owned-adapter-tests.exe'
+& rustc +1.95.0 --edition 2021 --test --target x86_64-pc-windows-msvc (Join-Path $rustTunPath 'src/platform/windows/select_adapter.rs') -o $adapterTests
+if ($LASTEXITCODE -ne 0) { throw 'The actual std-only adapter selection module did not compile for tests.' }
+$adapterOutput = @(& $adapterTests owned_tests:: 2>&1)
+$adapterExitCode = $LASTEXITCODE
+$adapterOutput | ForEach-Object { Write-Host $_ }
+if ($adapterExitCode -ne 0 -or ($adapterOutput -join "`n") -notmatch '(?m)^test result: ok\. 2 passed; 0 failed; 0 ignored;') {
+    throw 'Both actual adapter selection tests must run with no failures or skips.'
+}
 Push-Location -LiteralPath $sourcePath
 try {
     & cargo +1.95.0 build --release --locked --target x86_64-pc-windows-msvc --package easytier --bin easytier-core --bin easytier-cli --features mimalloc
@@ -78,6 +117,17 @@ try {
     $testOutput | ForEach-Object { Write-Host $_ }
     if ($testExitCode -ne 0 -or ($testOutput -join "`n") -notmatch '(?m)^test result: ok\. 1 passed; 0 failed;') {
         throw 'The exact RPC flag parser test must run once and pass.'
+    }
+    foreach ($test in @(
+        @{ package = 'easytier'; filter = 'common::owned_network::tests::'; count = 2 },
+        @{ package = 'easytier'; filter = 'common::ifcfg::windows::owned_tests::'; count = 1 }
+    )) {
+        $testOutput = @(& cargo +1.95.0 test --release --locked --target x86_64-pc-windows-msvc --package $test.package --lib --features mimalloc $test.filter 2>&1)
+        $testExitCode = $LASTEXITCODE
+        $testOutput | ForEach-Object { Write-Host $_ }
+        if ($testExitCode -ne 0 -or ($testOutput -join "`n") -notmatch "(?m)^test result: ok\. $($test.count) passed; 0 failed; 0 ignored;") {
+            throw 'The owned identity and projection tests must run with no failures or skips.'
+        }
     }
 } finally {
     Pop-Location
@@ -97,7 +147,9 @@ if ($fileHashes['wintun.dll'] -cne $wintunSha256) {
 }
 $manifest = [ordered]@{
     upstreamCommit = $upstreamCommit
-    patchSha256 = (Get-FileHash -LiteralPath $patchPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    patchSha256 = $patchSha256
+    rustTunCommit = $rustTunCommit
+    rustTunPatchSha256 = $rustTunPatchSha256
     protocSha256 = $protocSha256
     files = $fileHashes
 }

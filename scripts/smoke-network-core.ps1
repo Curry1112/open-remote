@@ -189,6 +189,8 @@ try {
     Require ($manifest.upstreamCommit -ceq '8428a89d2dabc94c97d370ec607c6ca142473626') 'fixed upstream commit'
     Require ($manifest.protocSha256 -ceq 'd7a207fb6eec0e4b1b6613be3b7d11905375b6fd1147a071116eb8e9f24ac53b') 'fixed protoc archive'
     Require ($manifest.patchSha256 -ceq (Get-FileHash -LiteralPath (Join-Path $repoPath 'engines/network/easytier-windows.patch')).Hash.ToLowerInvariant()) 'current patch digest'
+    Require ($manifest.rustTunCommit -ceq '12378839e7985283df0e4fb536b7137230356db5') 'fixed rust-tun commit'
+    Require ($manifest.rustTunPatchSha256 -ceq (Get-FileHash -LiteralPath (Join-Path $repoPath 'engines/network/rust-tun-owned.patch')).Hash.ToLowerInvariant()) 'current rust-tun patch digest'
     foreach ($name in @('easytier-core.exe', 'easytier-cli.exe', 'wintun.dll')) {
         Require ($manifest.files[$name] -cmatch '^[a-f0-9]{64}$' -and
             $manifest.files[$name] -ceq (Get-FileHash -LiteralPath (Join-Path $payloadPath $name)).Hash.ToLowerInvariant()) 'actual core CLI and driver bytes match the build'

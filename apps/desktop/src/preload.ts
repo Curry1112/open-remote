@@ -5,6 +5,7 @@ const invoke=(method:string,...args:unknown[])=>ipcRenderer.invoke(`open-remote:
 const api:DesktopApi={
   state:()=>invoke('state'),saveConfig:config=>invoke('saveConfig',config),authenticate:input=>invoke('authenticate',input),
   logout:()=>invoke('logout'),enroll:()=>invoke('enroll'),share:id=>invoke('share',id),claim:code=>invoke('claim',code),
+  joinNetwork:()=>invoke('joinNetwork'),leaveNetwork:()=>invoke('leaveNetwork'),
   revoke:id=>invoke('revoke',id),remove:id=>invoke('remove',id),request:id=>invoke('request',id),
   decide:(id,approve)=>invoke('decide',id,approve),pair:id=>invoke('pair',id),listApps:id=>invoke('listApps',id),
   stream:id=>invoke('stream',id),stop:()=>invoke('stop'),diagnose:()=>invoke('diagnose'),

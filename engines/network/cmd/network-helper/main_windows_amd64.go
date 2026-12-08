@@ -7,5 +7,5 @@ import (
 )
 
 func main() {
-	os.Exit(network.HelperMain(os.Args[1:], os.Stdout, os.Stderr))
+	os.Exit(network.JoinHelperMain(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }

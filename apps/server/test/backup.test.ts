@@ -8,6 +8,11 @@ import { createApp } from '../src/index.js';
 const password = 'a-long-test-password-73!';
 const inviteCode = 'backup-test-invite';
 const fileRelay = { address: '203.0.113.10:9009', password: 'private-relay-test-password' };
+const networkBootstrap = {
+  networkName: 'open_remote_backup',
+  networkSecret: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+  bootstrapPeers: ['tcp://127.0.0.1:11010'],
+};
 
 test('stopped-service directory backup restores persistent state without reviving ephemeral offers', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'open-remote-backup-'));
@@ -123,4 +128,66 @@ test('stopped-service directory backup restores persistent state without revivin
   const claimed = await api('POST', '/v1/devices/claim', nextGuest.token, { code: unusedShare.code });
   assert.deepEqual(claimed.device, changed.device);
   assert.deepEqual((await api('GET', '/v1/devices', nextGuest.token)).devices, [changed.device]);
+});
+
+test('directory backup preserves owned network generation and sequence across restore', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'open-remote-owned-backup-'));
+  const sourceDir = join(dir, 'source');
+  const backupDir = join(dir, 'backup');
+  const restoredDir = join(dir, 'restored');
+  const clock = Date.parse('2026-12-08T12:00:00Z');
+  const options = { inviteCode, now: () => clock, fileRelay, networkBootstrap };
+  let app: Awaited<ReturnType<typeof createApp>> | undefined;
+  t.after(async () => {
+    try { await app?.close(); }
+    finally {
+      const target = resolve(dir);
+      assert.equal(dirname(target).toLowerCase(), resolve(tmpdir()).toLowerCase());
+      assert.ok(basename(target).startsWith('open-remote-owned-backup-'));
+      await rm(target, { recursive: true, force: true });
+    }
+  });
+  await mkdir(sourceDir);
+  app = await createApp({ ...options, databasePath: join(sourceDir, 'test.sqlite') });
+
+  async function api(method: 'GET' | 'POST', url: string, token?: string, payload?: object, status = 200) {
+    assert.ok(app);
+    const result = await app.inject({ method, url, headers: token ? { authorization: `Bearer ${token}` } : {}, payload });
+    assert.equal(result.statusCode, status, result.body);
+    return result.json();
+  }
+
+  const registered = await api('POST', '/v1/auth/register', undefined, { username: 'owned-owner', password, inviteCode }, 201);
+  const created = await api('POST', '/v1/devices', registered.token, {
+    name: 'Owned host', platform: 'windows', address: '100.64.0.10', network: 'easytier', networkMode: 'owned',
+  }, 201);
+  const deviceId = created.device.id;
+  const deviceToken = created.deviceToken;
+  await api('POST', `/v1/devices/${deviceId}/heartbeat`, deviceToken, { generation: 1, sequence: 1, address: '100.64.0.10' });
+  const begun = await api('POST', `/v1/devices/${deviceId}/network/begin`, deviceToken, { expectedGeneration: 1 });
+  assert.equal(begun.device.networkGeneration, 2);
+  await api('POST', `/v1/devices/${deviceId}/heartbeat`, deviceToken, { generation: 2, sequence: 1, address: '100.64.0.11' });
+  const offline = await api('POST', `/v1/devices/${deviceId}/heartbeat`, deviceToken, { generation: 2, sequence: 2, address: null });
+  assert.equal(offline.device.networkGeneration, 2);
+  assert.equal(offline.device.networkSequence, 2);
+  assert.equal(offline.device.address, '100.64.0.11');
+  assert.equal(offline.device.online, false);
+
+  await app.close();
+  app = undefined;
+  await cp(sourceDir, backupDir, { recursive: true });
+  await cp(backupDir, restoredDir, { recursive: true });
+  app = await createApp({ ...options, databasePath: join(restoredDir, 'test.sqlite') });
+
+  const restored = (await api('GET', '/v1/devices', registered.token)).devices;
+  assert.deepEqual(restored, [offline.device]);
+  assert.equal(restored[0].networkGeneration, 2);
+  assert.equal(restored[0].networkSequence, 2);
+  assert.equal(restored[0].address, '100.64.0.11');
+  assert.equal(restored[0].online, false);
+  await api('POST', `/v1/devices/${deviceId}/heartbeat`, deviceToken, { generation: 1, sequence: 3, address: '100.64.0.10' }, 409);
+  await api('POST', `/v1/devices/${deviceId}/heartbeat`, deviceToken, { generation: 2, sequence: 3, address: '100.64.0.12' }, 409);
+  const next = await api('POST', `/v1/devices/${deviceId}/network/begin`, deviceToken, { expectedGeneration: 2 });
+  assert.equal(next.device.networkGeneration, 3);
+  await api('POST', `/v1/devices/${deviceId}/heartbeat`, deviceToken, { generation: 3, sequence: 1, address: '100.64.0.12' });
 });

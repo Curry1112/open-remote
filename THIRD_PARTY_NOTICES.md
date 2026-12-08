@@ -28,11 +28,17 @@
 
 `open-remote-transfer` 由本仓库 `engines/transfer` 构建，使用 MIT 许可 [croc v11.6.9](https://github.com/schollz/croc/blob/923570223fa77a3780be354bba73c53c928d9347/LICENSE)。Go 模块及精确校验由该目录 `go.mod` / `go.sum` 固定；构建标签 `croc_no_tailcat` 禁用 Tailcat。构建脚本为实际编译的模块复制完整 LICENSE/NOTICE 及 Go 标准库许可到 `resources/engines/THIRD_PARTY_LICENSES.txt`，与辅助程序一起打包。自有辅助程序保持 GPL-3.0-only，上游和依赖保持原许可；对应源码及构建入口随此仓库提供。该材料仍不能代替完整安装包/驱动发行审计。
 
+### 随包网络定位入口
+
+桌面构建新增 `resources/engines/open-remote-network-helper.exe`，由本仓库 `engines/network/cmd/network-helper` compile-only 构建，用于定位受保护的机器级网络安装。该 Go 入口不内嵌 EasyTier 或 Wintun；自身保持 GPL-3.0-only，依赖仅为 Go 标准库及固定 `golang.org/x/sys v0.50.0`。`scripts/build-network-broker.mjs` 同时复制实际 Go LICENSE 和 x/sys LICENSE/PATENTS 到 `NETWORK_BROKER_LICENSES.txt`，随 resources 打包。提权运行使用独立 setup 的固定校验安装，不从用户级桌面目录启动核心。
+
 ### 独立网络 setup 验证
 
 `engines/network` 的独立 setup 与桌面安装包分开，真实载荷构建和原生执行限一次性 hosted VM，不上传 setup/helper EXE、网络核心或 DLL。准确前置提交 `99ff0b3167965f89c6705309b3cef33e1af7f6ec` 的[网络 CI 47790494467](https://github.com/Curry1112/open-remote/actions/runs/47790494467)已实际通过十文件完整许可构建、29 个 setup 原生子例及清理，同提交[普通 CI 47790494236](https://github.com/Curry1112/open-remote/actions/runs/47790494236)的未签名桌面产物仍不含网络载荷。构建入口 `scripts/build-network-setup.ps1` 要求同轮实际 core/CLI 与固定来源摘要一致，并内嵌根 GPL、EasyTier 根 LGPL、Wintun SDK 许可、完整第三方材料、补丁及 `SOURCE.txt`；清单不从目标机器目录取得删除授权。它不代表最终发行物已获法律或签名审计。
 
 自有 `network-helper.exe` 和 bootstrap 已在准确代码提交 `6ff18b21f643779fbcbbfe54ede2c806cce72723` 的[网络 CI 47868517056](https://github.com/Curry1112/open-remote/actions/runs/47868517056)通过原生验证，未进入桌面 resources。helper 由固定 Go 1.27.4 与既有 `golang.org/x/sys v0.50.0` 构建，不增加第三方依赖；自有代码继续采用根 GPL-3.0-only。setup 清单为十一文件，helper 为第四项、`build.json` 最后；`SOURCE.txt` 记录项目提交、helper 实际 SHA256、构建命令及 Go/x/sys 来源，复用完整 Go LICENSE 和 x/sys LICENSE/PATENTS。`build.json` 仍只描述原三份上游产物，不把自有 helper 当作 EasyTier 发行物。该轮十一文件完整材料构建、逐名 31 项 helper 与 31 项 setup 原生验证及清理均通过，0 FAIL/SKIP；此结果不代表真实 UAC、应用入网、签名或最终法律审计通过，详见[helper 规格](docs/superpowers/specs/2026-12-07-helper-bootstrap-design.md)及[验证记录 P17](docs/validation.md)。
+
+本次 owned join 固定 rust-tun 源码提交 `12378839e7985283df0e4fb536b7137230356db5`，增加 Windows create-only 与实际 session adapter LUID 的窄补丁，保留原 WTFPL v2 全文与归属。受控构建仍以原锁文件为基础，仅将该依赖绑定到校验过的本地源码；`build.json` 同时记录两套来源和补丁 SHA256。独立 setup 因包含 `rust-tun-owned.patch` 变为十二文件，`build.json` 仍最后写入；此前十一文件安装不自动接管。新源码、notice 收集和原生检查必须以本次 head 的结果为准，不能沿用 P17 的产物摘要。
 
 许可收集依据真实 Cargo `compiler-artifact` 及精确 metadata 包路径，保留实际模块完整 LICENSE/COPYING/NOTICE/COPYRIGHT 和嵌入代码的独立许可；固定 rust-tun 的完整 WTFPL v2 和原归属位于其 `src/lib.rs`，按精确包身份与摘要补收原始全文。另补固定 Rust 1.95.0 sysroot 声明、compiler-builtins/libm 完整许可、本 Go toolchain 与 x/sys 的 LICENSE/PATENTS。sysroot HTML 属保守来源报告，不能当作某个 PE 的精确链接闭包。预编译 Wintun 使用[官方 0.14.1 SDK ZIP](https://www.wintun.net/builds/wintun-0.14.1.zip)中匹配已固定 DLL 字节的原始 `LICENSE.txt`，不能以 Rust wrapper 许可或当前网站文本代替。99ff 十文件基线及 P17 包含 helper 的十一文件完整构建均已通过；固定来源与摘要见[安装规格](docs/superpowers/specs/2026-12-07-protected-network-setup-design.md)。
 

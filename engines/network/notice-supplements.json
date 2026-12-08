@@ -1,4 +1,12 @@
 {
+  "open-remote-patched-rust-tun#tun-easytier@1.1.1": {
+    "checks": {
+      "src/lib.rs": "c3c2223a667b9d7c06bec63cb803eb019da320a8fae3c817ee7f711355daa3e3"
+    },
+    "embedded": ["src/lib.rs"],
+    "pointers": [],
+    "notices": []
+  },
   "registry+https://github.com/rust-lang/crates.io-index#boringtun-easytier@0.6.1": {
     "checks": {
       ".cargo_vcs_info.json": "a74eb24198133e04e3c65166c9360961d1d5130c8368eb132cba970e742073f3",

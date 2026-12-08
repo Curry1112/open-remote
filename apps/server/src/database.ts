@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 
-const schema = `
+const schemaV1 = `
     CREATE TABLE IF NOT EXISTS users (
       id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE,
       password_hash TEXT NOT NULL, password_salt TEXT NOT NULL, created_at INTEGER NOT NULL
@@ -41,19 +41,37 @@ const schema = `
     CREATE INDEX IF NOT EXISTS devices_owner ON devices(owner_id);
     CREATE INDEX IF NOT EXISTS audit_user ON audit_events(user_id, created_at);
   `;
+const migrationV1ToV2 = `
+    ALTER TABLE devices ADD COLUMN network_generation INTEGER
+      CHECK(network_generation IS NULL OR (typeof(network_generation) = 'integer' AND network_generation BETWEEN 1 AND 9007199254740991));
+    ALTER TABLE devices ADD COLUMN network_sequence INTEGER NOT NULL DEFAULT 0
+      CHECK(typeof(network_sequence) = 'integer' AND network_sequence BETWEEN 0 AND 9007199254740991);
+    ALTER TABLE devices ADD COLUMN network_closed INTEGER NOT NULL DEFAULT 0
+      CHECK(typeof(network_closed) = 'integer' AND network_closed IN (0, 1));
+  `;
 const objectsSql = "SELECT type, name, tbl_name, sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' ORDER BY type, name";
-const expected = (() => {
+const schemaObjects = (source: string, migration?: string) => {
   const db = new DatabaseSync(':memory:');
-  try { db.exec(schema); return JSON.stringify(db.prepare(objectsSql).all()); }
+  try { db.exec(source); if (migration) db.exec(migration); return JSON.stringify(db.prepare(objectsSql).all()); }
   finally { db.close(); }
-})();
+};
+const expectedV1 = schemaObjects(schemaV1);
+const expectedV2 = schemaObjects(schemaV1, migrationV1ToV2);
+
+export function applyV1ToV2(db: DatabaseSync) {
+  db.exec(migrationV1ToV2);
+  db.exec('PRAGMA user_version = 2;');
+}
 
 function checkDatabase(db: DatabaseSync) {
   const version = db.prepare('PRAGMA user_version').get()!.user_version;
-  if (version !== 0 && version !== 1) throw new Error(`Unsupported database version ${version}; use a compatible server or restore a complete backup`);
+  if (version !== 0 && version !== 1 && version !== 2) throw new Error(`Unsupported database version ${version}; use a compatible server or restore a complete backup`);
   const objects = db.prepare(objectsSql).all();
   const empty = objects.length === 0;
-  if (JSON.stringify(objects) !== expected && !(version === 0 && empty)) {
+  const actual = JSON.stringify(objects);
+  const valid = (version === 2 && actual === expectedV2) ||
+    ((version === 0 || version === 1) && actual === expectedV1);
+  if (!valid && !(version === 0 && empty)) {
     throw new Error('Unsupported database schema; use a compatible server or restore a complete backup');
   }
   return { version, empty };
@@ -67,13 +85,23 @@ export function openDatabase(path: string): DatabaseSync {
   }
   const db = new DatabaseSync(path);
   try {
-    const { version, empty } = checkDatabase(db);
-    db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
-    if (version === 0) {
+    const { version } = checkDatabase(db);
+    db.exec('PRAGMA busy_timeout = 5000;');
+    if (version === 0 || version === 1) {
       db.exec('BEGIN IMMEDIATE');
-      if (empty) db.exec(schema);
-      db.exec('PRAGMA user_version = 1; COMMIT;');
+      try {
+        const current = checkDatabase(db);
+        if (current.version === 0 || current.version === 1) {
+          if (current.empty) db.exec(schemaV1);
+          applyV1ToV2(db);
+        }
+        db.exec('COMMIT');
+      } catch (error) {
+        try { db.exec('ROLLBACK'); } catch { /* preserve the migration error */ }
+        throw error;
+      }
     }
+    db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
     return db;
   } catch (error) {
     db.close();

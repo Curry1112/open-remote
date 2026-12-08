@@ -8,7 +8,9 @@ if (-not $IsWindows -or $env:GITHUB_ACTIONS -ne 'true' -or
 if ($args.Count -ne 0) { throw 'Network setup build does not accept arguments.' }
 
 $upstreamCommit = '8428a89d2dabc94c97d370ec607c6ca142473626'
-$patchSha256 = '284e1600846d293c932bb32364eaa21d00c53fe1de4e3cf0bdf55e8cabad9098'
+$patchSha256 = '93a5dcffe1840d21a296f855e1af05d9ddd7dfcf97d21e04b404b1aadb584e7d'
+$rustTunCommit = '12378839e7985283df0e4fb536b7137230356db5'
+$rustTunPatchSha256 = 'dcf50176220d55351967e340012fb096b91390b4d831214d904b7d0b06ac04f9'
 $protocSha256 = 'd7a207fb6eec0e4b1b6613be3b7d11905375b6fd1147a071116eb8e9f24ac53b'
 $wintunSha256 = 'e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce'
 $rustCommit = '59807616e1fa2540724bfbac14d7976d7e4a3860'
@@ -36,8 +38,8 @@ function Read-BuildManifest([byte[]]$Data) {
     $text = [Text.UTF8Encoding]::new($false, $true).GetString($Data)
     $document = [Text.Json.JsonDocument]::Parse($text)
     try {
-        $fields = Read-JsonObject $document.RootElement @('upstreamCommit', 'patchSha256', 'protocSha256', 'files')
-        foreach ($entry in @{ upstreamCommit = $upstreamCommit; patchSha256 = $patchSha256; protocSha256 = $protocSha256 }.GetEnumerator()) {
+        $fields = Read-JsonObject $document.RootElement @('upstreamCommit', 'patchSha256', 'rustTunCommit', 'rustTunPatchSha256', 'protocSha256', 'files')
+        foreach ($entry in @{ upstreamCommit = $upstreamCommit; patchSha256 = $patchSha256; rustTunCommit = $rustTunCommit; rustTunPatchSha256 = $rustTunPatchSha256; protocSha256 = $protocSha256 }.GetEnumerator()) {
             if ($fields[$entry.Key].ValueKind -ne [Text.Json.JsonValueKind]::String -or $fields[$entry.Key].GetString() -cne $entry.Value) {
                 throw "Network build manifest has an unexpected $($entry.Key)."
             }
@@ -60,6 +62,19 @@ function Assert-PackagePath([string]$Root, [string]$Path) {
     if (-not [IO.Path]::GetFullPath($Path).StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
         throw "License path escapes its package: $Path"
     }
+}
+
+function Assert-AppliedPatch([string]$Root, [string[]]$ExpectedChanges, [string]$PatchPath, [byte[]]$PatchBytes) {
+    $changes = @(& git -C $Root status --porcelain --untracked-files=all)
+    if ($LASTEXITCODE -ne 0 -or (($changes | Sort-Object) -join "`n") -cne (($ExpectedChanges | Sort-Object) -join "`n")) {
+        throw 'Source checkout must contain only the reviewed applied patch.'
+    }
+    $diff = @(& git -C $Root diff --no-ext-diff --binary)
+    if ($LASTEXITCODE -ne 0 -or (($diff -join "`n") + "`n") -cne [Text.UTF8Encoding]::new($false, $true).GetString($PatchBytes).Replace("`r`n", "`n")) {
+        throw 'Current source diff differs from the reviewed patch bytes.'
+    }
+    & git -C $Root apply --reverse --check -- $PatchPath
+    if ($LASTEXITCODE -ne 0) { throw 'The reviewed source patch is not applied.' }
 }
 
 function Read-ArtifactOrigin([string]$Id, [string]$ManifestPath, [object]$Package) {
@@ -245,11 +260,13 @@ $networkPath = Join-Path $repoPath 'engines/network'
 $registrySupplementBytes = Read-RequiredFile (Join-Path $networkPath 'notice-supplements.json')
 $registrySupplements = ConvertFrom-Json -InputObject ([Text.UTF8Encoding]::new($false, $true).GetString($registrySupplementBytes)) -AsHashtable
 $sourcePath = Join-Path $repoPath 'local/upstream-easytier-v2.6.4'
+$rustTunPath = Join-Path $repoPath 'local/upstream-rust-tun'
 $corePath = Join-Path $repoPath 'local/network-core'
 $payloadPath = Join-Path $networkPath 'setup-payload'
 $outputPath = Join-Path $repoPath 'local/network-setup.exe'
 $helperPath = Join-Path $repoPath 'local/network-helper.exe'
 $patchPath = Join-Path $networkPath 'easytier-windows.patch'
+$rustTunPatchPath = Join-Path $networkPath 'rust-tun-owned.patch'
 foreach ($path in @($payloadPath, $outputPath, $helperPath)) {
     if (Test-Path -LiteralPath $path) { throw "Setup build output must not already exist: $path" }
 }
@@ -267,15 +284,15 @@ foreach ($name in @('easytier-core.exe', 'easytier-cli.exe', 'wintun.dll')) {
 }
 $patchBytes = Read-RequiredFile $patchPath
 if ((Get-ByteHash $patchBytes) -cne $patchSha256) { throw 'Unexpected network patch SHA256.' }
+$rustTunPatchBytes = Read-RequiredFile $rustTunPatchPath
+if ((Get-ByteHash $rustTunPatchBytes) -cne $rustTunPatchSha256) { throw 'Unexpected rust-tun patch SHA256.' }
 $sourceCommit = & git -C $sourcePath rev-parse HEAD
 if ($LASTEXITCODE -ne 0 -or $sourceCommit -cne $upstreamCommit) { throw 'Unexpected EasyTier source commit.' }
-$expectedChanges = @(' M easytier/Cargo.toml', ' M easytier/locales/app.yml', ' M easytier/src/common/network.rs', ' M easytier/src/core.rs', ' M easytier/src/easytier-core.rs', ' M easytier/src/instance/virtual_nic.rs', ' M easytier/src/tunnel/fake_tcp/netfilter/mod.rs')
-$sourceChanges = @(& git -C $sourcePath status --porcelain --untracked-files=all)
-if ($LASTEXITCODE -ne 0 -or (($sourceChanges | Sort-Object) -join "`n") -cne ($expectedChanges -join "`n")) {
-    throw 'EasyTier checkout must contain only the reviewed applied patch.'
-}
-& git -C $sourcePath apply --reverse --check -- $patchPath
-if ($LASTEXITCODE -ne 0) { throw 'The reviewed network patch is not applied.' }
+$expectedChanges = @(' M Cargo.lock', ' M easytier/Cargo.toml', ' M easytier/locales/app.yml', ' M easytier/src/common/ifcfg/mod.rs', ' M easytier/src/common/ifcfg/win/luid.rs', ' M easytier/src/common/ifcfg/windows.rs', ' M easytier/src/common/mod.rs', ' M easytier/src/common/network.rs', ' A easytier/src/common/owned_network.rs', ' M easytier/src/core.rs', ' M easytier/src/easytier-core.rs', ' M easytier/src/instance/instance.rs', ' M easytier/src/instance/virtual_nic.rs', ' M easytier/src/tunnel/fake_tcp/netfilter/mod.rs')
+Assert-AppliedPatch $sourcePath $expectedChanges $patchPath $patchBytes
+$rustTunHead = & git -C $rustTunPath rev-parse HEAD
+if ($LASTEXITCODE -ne 0 -or $rustTunHead -cne $rustTunCommit) { throw 'Unexpected rust-tun source commit.' }
+Assert-AppliedPatch $rustTunPath @(' M src/platform/windows/device.rs', ' M src/platform/windows/mod.rs', ' A src/platform/windows/select_adapter.rs') $rustTunPatchPath $rustTunPatchBytes
 if ([string]::IsNullOrWhiteSpace($env:RUNNER_TEMP) -or -not [IO.Path]::IsPathFullyQualified($env:RUNNER_TEMP)) {
     throw 'An absolute GitHub runner temporary directory is required.'
 }
@@ -356,14 +373,19 @@ try {
             Assert-PackagePath $packageRoot $licensePath
             $files.Add($licensePath)
         }
-        if ($packageId -ceq 'git+https://github.com/EasyTier/rust-tun#tun-easytier@1.1.1') {
-            $embeddedNotice = Join-Path $packageRoot 'src/lib.rs'
-            if ((Get-ByteHash (Read-RequiredFile $embeddedNotice)) -cne 'c3c2223a667b9d7c06bec63cb803eb019da320a8fae3c817ee7f711355daa3e3') {
-                throw 'The pinned rust-tun embedded WTFPL notice differs.'
+        $noticeId = $packageId
+        if ($package.name -ceq 'tun-easytier') {
+            $pathOrigin = [uri]$origin.Origin.Substring($origin.Origin.IndexOf('+') + 1)
+            if ($package.version -cne '1.1.1' -or -not $origin.Origin.StartsWith('path+file:///', [StringComparison]::Ordinal) -or
+                -not $packageRoot.Equals($rustTunPath, [StringComparison]::OrdinalIgnoreCase) -or
+                -not [IO.Path]::GetFullPath($pathOrigin.LocalPath).Equals($rustTunPath, [StringComparison]::OrdinalIgnoreCase) -or
+                $pathOrigin.Query -cne '' -or $pathOrigin.Fragment -cne '') {
+                throw 'Compiled rust-tun must come from the fixed patched source checkout.'
             }
-            $files.Add($embeddedNotice)
+            Assert-GitWorkspace $rustTunPath $rustTunCommit
+            $noticeId = 'open-remote-patched-rust-tun#tun-easytier@1.1.1'
         }
-        $supplementCount = Add-RegistryNotices $packageId $packageRoot $files
+        $supplementCount = Add-RegistryNotices $noticeId $packageRoot $files
         foreach ($path in $files) {
             Add-NoticeFile $path ("Cargo $packageId / " + [IO.Path]::GetRelativePath($packageRoot, $path).Replace('\', '/'))
         }
@@ -453,6 +475,7 @@ foreach ($line in @(
     "Network helper SHA256: $helperHash",
     "Fixed registry notice supplement map SHA256: $(Get-ByteHash $registrySupplementBytes)",
     "EasyTier source: https://github.com/EasyTier/EasyTier/tree/$upstreamCommit", "Patch SHA256: $patchSha256",
+    "rust-tun source: https://github.com/EasyTier/rust-tun/tree/$rustTunCommit", "rust-tun Windows owned patch SHA256: $rustTunPatchSha256",
     "protoc archive: https://github.com/protocolbuffers/protobuf/releases/download/v33.1/protoc-33.1-win64.zip | SHA256 $protocSha256",
     "protoc executable: $env:PROTOC | SHA256 $protocExeHash", "Cargo target: $target",
     'Cargo release replay: build --release --locked --target x86_64-pc-windows-msvc --package easytier --bin easytier-core --bin easytier-cli --features mimalloc --message-format=json',
@@ -463,7 +486,7 @@ foreach ($line in @(
     "Wintun SDK: $wintunUrl | archive SHA256 $wintunArchiveHash",
     "Wintun DLL SHA256: $wintunSha256", "Wintun license SHA256: $(Get-ByteHash $wintunLicense)",
     'EasyTier embedded fake_tcp retains its original dual-license notice; complete MIT and Apache texts are included in THIRD_PARTY_LICENSES.txt.',
-    'The patch is included. No byte-for-byte reproducibility or final redistribution clearance is asserted.', '', 'Collected complete notice files:'
+    'Both source patches are included. No byte-for-byte reproducibility or final redistribution clearance is asserted.', '', 'Collected complete notice files:'
 )) { $sourceLines.Add($line) }
 $sortedRecords = $noticeRecords.ToArray()
 [Array]::Sort($sortedRecords, [StringComparer]::Ordinal)
@@ -485,6 +508,7 @@ $payloadBytes['LICENSE.wintun.txt'] = $wintunLicense
 $payloadBytes['THIRD_PARTY_LICENSES.txt'] = $thirdPartyBytes
 $payloadBytes['SOURCE.txt'] = [Text.Encoding]::UTF8.GetBytes(($sourceLines -join "`n") + "`n")
 $payloadBytes['easytier-windows.patch'] = $patchBytes
+$payloadBytes['rust-tun-owned.patch'] = $rustTunPatchBytes
 $payloadBytes['build.json'] = $buildBytes
 foreach ($path in @($payloadPath, $outputPath)) {
     if (Test-Path -LiteralPath $path) { throw "Setup build output must not already exist: $path" }

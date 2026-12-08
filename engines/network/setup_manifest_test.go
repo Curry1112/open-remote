@@ -10,7 +10,7 @@ import (
 var setupFixtureNames = [...]string{
 	"easytier-core.exe", "easytier-cli.exe", "wintun.dll", "network-helper.exe",
 	"LICENSE.open-remote.txt", "LICENSE.easytier.txt", "LICENSE.wintun.txt",
-	"THIRD_PARTY_LICENSES.txt", "SOURCE.txt", "easytier-windows.patch", "build.json",
+	"THIRD_PARTY_LICENSES.txt", "SOURCE.txt", "easytier-windows.patch", "rust-tun-owned.patch", "build.json",
 }
 
 func setupInventoryFixture(t *testing.T, names []string) string {
@@ -28,12 +28,12 @@ func setupInventoryFixture(t *testing.T, names []string) string {
 
 func TestSetupInventory(t *testing.T) {
 	if !slices.Equal(setupNames[:], setupFixtureNames[:]) {
-		t.Error("setup file order must contain exactly eleven files with helper fourth and build manifest last")
+		t.Error("setup file order must contain exactly twelve files with helper fourth and build manifest last")
 	}
 	valid := setupInventoryFixture(t, setupFixtureNames[:])
 	for _, data := range []string{valid, " \r\n" + valid + "\t", valid + strings.Repeat(" ", manifestLimit-len(valid))} {
 		inventory, err := parseSetupInventory([]byte(data))
-		if err != nil || len(inventory.Files) != 11 || inventory.Files["SOURCE.txt"] != strings.Repeat("a", 64) || inventory.Files["network-helper.exe"] != strings.Repeat("a", 64) {
+		if err != nil || len(inventory.Files) != 12 || inventory.Files["SOURCE.txt"] != strings.Repeat("a", 64) || inventory.Files["network-helper.exe"] != strings.Repeat("a", 64) {
 			t.Fatalf("valid setup inventory rejected: %v", err)
 		}
 	}
@@ -42,13 +42,19 @@ func TestSetupInventory(t *testing.T) {
 		"oversize":      valid + strings.Repeat(" ", manifestLimit-len(valid)+1),
 		"trailing-json": valid + "{}", "trailing-junk": valid + "x",
 		"missing-root": `{}`, "null-files": `{"files":null}`,
-		"unknown-root":   strings.Replace(valid, `{`, `{"source":"elsewhere",`, 1),
-		"duplicate-root": strings.Replace(valid, `{`, `{"files":{},`, 1),
-		"case-root":      strings.Replace(valid, `"files"`, `"Files"`, 1),
-		"duplicate-file": strings.Replace(valid, `"files":{`, `"files":{"SOURCE.txt":"`+strings.Repeat("b", 64)+`",`, 1),
-		"unknown-file":   strings.Replace(valid, `"files":{`, `"files":{"unknown.txt":"`+strings.Repeat("b", 64)+`",`, 1),
-		"missing-file":   strings.Replace(valid, `"easytier-cli.exe":"`+strings.Repeat("a", 64)+`",`, "", 1),
-		"missing-helper": strings.Replace(valid, `"network-helper.exe":"`+strings.Repeat("a", 64)+`",`, "", 1),
+		"unknown-root":      strings.Replace(valid, `{`, `{"source":"elsewhere",`, 1),
+		"duplicate-root":    strings.Replace(valid, `{`, `{"files":{},`, 1),
+		"case-root":         strings.Replace(valid, `"files"`, `"Files"`, 1),
+		"duplicate-file":    strings.Replace(valid, `"files":{`, `"files":{"SOURCE.txt":"`+strings.Repeat("b", 64)+`",`, 1),
+		"unknown-file":      strings.Replace(valid, `"files":{`, `"files":{"unknown.txt":"`+strings.Repeat("b", 64)+`",`, 1),
+		"missing-file":      strings.Replace(valid, `"easytier-cli.exe":"`+strings.Repeat("a", 64)+`",`, "", 1),
+		"missing-helper":    strings.Replace(valid, `"network-helper.exe":"`+strings.Repeat("a", 64)+`",`, "", 1),
+		"missing-tun-patch": strings.Replace(valid, `"rust-tun-owned.patch":"`+strings.Repeat("a", 64)+`",`, "", 1),
+		"old-eleven-file-inventory": setupInventoryFixture(t, []string{
+			"easytier-core.exe", "easytier-cli.exe", "wintun.dll", "network-helper.exe",
+			"LICENSE.open-remote.txt", "LICENSE.easytier.txt", "LICENSE.wintun.txt",
+			"THIRD_PARTY_LICENSES.txt", "SOURCE.txt", "easytier-windows.patch", "build.json",
+		}),
 		"old-ten-file-inventory": setupInventoryFixture(t, []string{
 			"easytier-core.exe", "easytier-cli.exe", "wintun.dll",
 			"LICENSE.open-remote.txt", "LICENSE.easytier.txt", "LICENSE.wintun.txt",

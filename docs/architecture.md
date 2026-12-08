@@ -1,6 +1,6 @@
 # 架构与整合边界
 
-状态：2026-12-08，已实现管理服务、Windows Electron 入口、手动文本和单文件传输，Windows x64 安装包已在一次性 runner 验证按用户安装、同版本覆盖、卸载保留数据和重装。独立网络 helper bootstrap 与十一文件 setup 已通过 hosted 原生检查；应用内入网尚未实现。真实双端媒体链路、跨版本升级/回退、登录自启和公网 TLS/中继部署尚未验收。目标系统与 GPU 兼容性仍须按实际使用的上游发行验证。
+状态：2026-12-08，已实现管理服务、Windows Electron 入口、手动文本和单文件传输，Windows x64 安装包已有一次性 runner 的安装、同版本覆盖、卸载保留数据和重装证据。应用自有网络的服务代次、加入/退出 IPC、broker/helper 与 create-only TUN 源码已接通，纯逻辑检查与原生验收分别记录在[验证记录](validation.md)；此前 helper bootstrap 与 setup 的成功不能代替本次 join 验收。真实双端媒体链路、跨版本升级/回退、登录自启和公网 TLS/中继部署尚未验收。目标系统与 GPU 兼容性仍须按实际使用的上游发行验证。
 
 ## 组件分工
 
@@ -11,7 +11,7 @@
 | 桌面界面 | 设备、审批、设置、组件/网络诊断和审计；经 preload 白名单调用主进程。 | `apps/desktop/renderer` |
 | 公共适配层 | 配置与地址校验、Moonlight 参数、EasyTier/Tailscale 状态解析、加密存储接口。 | `packages/core` |
 | 文件辅助程序 | 固定 croc 库，核对实际清单后传输单文件；本机适配器负责快照、摘要、取消和不覆盖保存。 | `engines/transfer`、`apps/desktop/src/file-engine.ts` |
-| 网络载荷与安装工具 | 固定机器目录的只读校验、十一文件 setup、DLL 搜索和一次性 helper bootstrap 已通过 hosted VM；helper/setup 各 31 个原生子例，未接入桌面入网。 | `engines/network` |
+| 网络载荷与安装工具 | 固定机器目录校验、独立 setup、已认证 broker/helper、自有 Job 与真实 LUID 状态投影；新 join 路径的验证范围单独记录。 | `engines/network` |
 | 外部媒体 | Apollo / Sunshine 采集、编码、音频和输入；Moonlight 接收与显示。 | 用户已有的独立进程 |
 | 外部网络 | 复用 EasyTier / Tailscale；可选私有 EasyTier 中继或 Headscale 控制面。 | 已有实例与 `deploy/` 候选配置 |
 
@@ -27,7 +27,7 @@
 
 设备变更、分享、审批、结束和登录操作写入账户范围内的审计记录。设备删除采用软删除以保留会话历史，同时使设备凭据失效。
 
-当前 SQLite 结构版本为 `user_version = 1`。启动先只读检查已有文件，再在可写连接复验版本和完整用户对象 SQL；版本 0 的空库创建当前结构，完全匹配原始开发版的版本 0 库仅标记版本 1，两者在事务内完成。版本 1 仅接受匹配结构；未知版本、部分结构或额外用户对象直接拒绝，不先切换 WAL 或执行建表。初始化失败关闭连接。SQLite 自身统计对象不参与比较，约束中的文字不作归一化。检查假定部署者保持路径和结构稳定，不保证抵御外部文件替换竞态，也不保证 SQLite 的 WAL/SHM 记账完全无副作用。当前没有其他结构版本的迁移或自动降级；升级、拒绝启动与备份恢复步骤见[部署文档](deployment.md)。
+当前 SQLite 结构版本为 `user_version = 2`。启动先只读检查已有文件，再在可写连接复验版本和完整用户对象 SQL；版本 0 的空库或完全匹配的原始版本 0/1 库，在同一个事务中创建/追加 `devices.network_generation`、`devices.network_sequence` 和 `devices.network_closed` 并标记版本 2。版本 2 仅接受精确迁移后结构；未知版本、版本与结构不匹配、部分结构或额外用户对象直接拒绝。迁移失败显式回滚，不留下半迁移；成功后才切换 WAL。SQLite 自身统计对象不参与比较，约束中的文字不作归一化。旧程序只支持版本 1，不能打开版本 2；不提供自动降级，回退使用匹配的完整目录备份。检查假定部署者保持路径和结构稳定，不保证抵御外部文件替换竞态，也不保证 SQLite 的 WAL/SHM 记账完全无副作用。升级、拒绝启动与备份恢复步骤见[部署文档](deployment.md)。
 
 ## 桌面与进程边界
 
@@ -41,17 +41,23 @@
 
 组件诊断只检查文件、运行进程和已有网络状态，不安装/启动/升级 Apollo、组网服务或驱动，不执行 Tailscale 登录与控制面切换。主机设置入口打开本机管理页面；本项目未将 Apollo / Sunshine 内部管理接口作为稳定 SDK。
 
-应用自有 EasyTier 入网仍未实现。其前置构建固定上游源码并移除 Windows 跨实例 NetworkList 清理、隐式防火墙增删及自动网络分类调用；独立 Windows CI 验证实际 TUN 和强制退出，细节见[受控网络核心设计](superpowers/specs/2026-12-07-network-core-design.md)。网络载荷不进入当前安装包；用户级安装目录不能直接充当提权后的可信程序来源。上游 loopback RPC 也缺少本机用户鉴权，可读密钥及修改网络，只在一次性 VM 测试中使用；helper bootstrap 不启动核心或开放管理入口。产品后续仍须禁止不需要的 RPC/config-server/Magic DNS 管理入口，完成固定配置、凭据通路、子进程生命周期与既有环境共存验收。
+旧配置缺少 `networkMode` 时按 `external` 读取，全新默认也为 external；启动、登录、登记和诊断不会自动入网。external 保留原地址、组件路径和设备编辑方式。用户主动选择 `owned` 并保存后，加入动作才取得服务配置、请求提权和启动本应用的网络；已经登记的设备跨模式切换须先移除再登记。owned 地址来自本轮实际观察，只作运行态显示，不写入配置草稿或加密状态。当前正在使用的 Apollo、Moonlight 和 EasyTier 不参与开发机网络验证。
+
+`GET /v1/network/bootstrap` 只向有效用户令牌返回有界的网络名称、32 字节 secret 的规范编码与最多两个 TCP/UDP peer，响应禁止缓存。材料只进入 main 和本轮私有 stdin，不提供给 renderer、审计或配置。管理服务以持久 `network_generation`、递增 `network_sequence` 和 `network_closed` 拒绝旧代、乱序和已退出代次的 ready；begin 使用预期代次 CAS，响应丢失就停止本轮。首个 ready 前的 waiting 不关闭代次；地址失效后若恢复则先申请下一代。新代、离线、地址变化和 owned 的 45 秒租约过期均结束旧会话并清除剪贴板和活动文件，历史地址快照保留。
+
+桌面包含一个只定位固定受保护安装的 helper 入口；EasyTier core、CLI 和 Wintun 仍由独立机器级 setup 提供，用户级安装目录不作提升后的信任来源。join 使用独立角色和有界帧，保留 probe-v1 合同。main 每两秒发送活跃帧，退出、EOF 或五秒失活撤销本轮授权；等待 UAC 时也可取消，晚同意的 helper 应拒绝已退出的 broker。helper 以 suspended→自有 Job→resume 启动固定 core，明确限制继承句柄和环境，固定禁用 RPC/config-server/Magic DNS/UPnP/出口代理及 IPv6。网络密钥通过 stdin TOML 输入，普通日志丢弃。
+
+固定 EasyTier 与 rust-tun 补丁为 owned 创建全新适配器，从实际 session adapter 取得 LUID，并以绑定 LUID/GUID 配置地址、路由、MTU 和链路。候选子网先检查冲突，失败不改已有网络。core 私有投影使用每代新标签、递增序号和 Windows 单调时钟；helper 在三秒新鲜度内按真实 LUID 读取 OS IPv4/子网路由，created 只证明资源身份，不能表示 ready。断流或地址变化先使本程序媒体失效。清理只关闭本轮 Job/句柄，最多五秒等 core、十五秒确认已观察资源消失；尚未取得任何 LUID 或清理超时则报告“清理未确认”，本次应用运行不再盲目重入。源码与协议详见[已批准设计](superpowers/specs/2026-12-08-owned-network-join-design.md)，双节点环境要求见[验收前置条件](superpowers/plans/2026-12-08-owned-network-acceptance-prerequisites.md)。
 
 独立 Go 校验包的 `OpenInstalled()` 仅接受 Windows Known Folder 下固定的 `Program Files\Open Remote Network`，没有路径参数或环境覆盖。它从卷根逐层持有禁止删除共享的目录句柄，以同一句柄检查所有者、DACL、重解析属性、最终路径及文件摘要；直接子项全部检查，文件仅共享读，拒绝硬链接和子目录。`build.json` 严格限定固定来源与三份文件摘要，产品目录和文件还必须禁用 DACL 继承。调用者用完后须 `Close()`。只读校验与普通用户边界已在一次性 hosted VM 通过，范围见[校验器设计](superpowers/specs/2026-12-07-protected-payload-verifier-design.md)和[验证记录](validation.md)。它不启动核心或证明发行者身份。
 
-独立 setup 仅支持已提升管理员的首次 `install` 与精确 `uninstall`，不自动弹 UAC。完整摘要和构建来源内嵌在工具中，拒绝来源/目标覆盖及任何已有安装目录；所有对象创建时即指定 Administrators owner 和受保护 DACL。卸载和错误回滚在任何删除前检查精确成员、对象身份、权限、只读属性和额外数据流，再通过同一 DELETE 句柄移除，不能递归清理未知内容。同轮构建的 `network-helper.exe` 位于固定清单第四项，产品共十一文件，`build.json` 保持第十一项末写且仍只记录原三份上游产物；旧十文件目录也不自动接管、修复或升级。准确代码提交 `6ff18b21f643779fbcbbfe54ede2c806cce72723` 的完整许可构建、十一文件安装及全部 31 个 setup 原生子例和清理已通过，见[安装设计](superpowers/specs/2026-12-07-protected-network-setup-design.md)和[验证记录 P17](validation.md)；99ff 十文件 29 项结果保留为历史基线。
+独立 setup 仅支持已提升管理员的首次 `install` 与精确 `uninstall`，不自动弹 UAC。完整摘要和构建来源内嵌在工具中，拒绝来源/目标覆盖及任何已有安装目录；所有对象创建时即指定 Administrators owner 和受保护 DACL。卸载和错误回滚在任何删除前检查精确成员、对象身份、权限、只读属性和额外数据流，再通过同一 DELETE 句柄移除，不能递归清理未知内容。本次增加 `rust-tun-owned.patch` 后为十二文件，`network-helper.exe` 仍为第四项、`build.json` 最后写入；build manifest 记录两套固定来源与补丁摘要，其 files 仍只描述原三份上游产物。旧十/十一文件目录均不自动接管、修复或升级。准确代码提交 `6ff18b21f643779fbcbbfe54ede2c806cce72723` 的完整许可构建、十一文件安装及全部 31 个 setup 原生子例和清理已通过，见[安装设计](superpowers/specs/2026-12-07-protected-network-setup-design.md)和[验证记录 P17](validation.md)；该证据不验证本次十二文件产物。
 
-一次性 helper bootstrap 已在 P17 **逐名通过全部 31 个原生子例**，见[helper 设计](superpowers/specs/2026-12-07-helper-bootstrap-design.md)。固定安装的 `network-helper.exe` 仅接受无 stdin 输入的 `probe-v1` 和管理员 `hello-v1 <brokerPID> <suffix> <creationTime>`。普通入口持有受保护载荷句柄，提权前取得 broker 的原始进程创建 FILETIME；管理员端在同一存活进程句柄上先核对创建时间，再验证 token 和创建管道。双方核对实际 PID 与进程身份，只交换 hello/authenticated/exit。单实例本机管道明确设置 BA owner、OWNER_RIGHTS、窄 logon SID ACL 和 medium label；连接、整段交换及退出观察分别为 10/10/5 秒，成功还要求本轮 helper 实际以 0 退出。它不接受网络配置或密钥，不启动 EasyTier，不建立服务，也没有 Electron 入网入口。
+一次性 helper bootstrap 已在 P17 **逐名通过全部 31 个原生子例**，见[helper 设计](superpowers/specs/2026-12-07-helper-bootstrap-design.md)。原有无 stdin 输入的 `probe-v1` 和管理员 `hello-v1 <brokerPID> <suffix> <creationTime>` 保持只交换 hello/authenticated/exit。普通入口持有受保护载荷句柄，提权前取得 broker 的原始进程创建 FILETIME；管理员端在同一存活进程句柄上先核对创建时间，再验证 token 和创建管道。双方核对实际 PID 与进程身份。单实例本机管道明确设置 BA owner、OWNER_RIGHTS、窄 logon SID ACL 和 medium label；连接、整段交换及退出观察分别为 10/10/5 秒，成功还要求本轮 helper 实际以 0 退出。新的 `locate-v1`、`join-v1` 和 `serve-join-v1` 是独立角色，P17 的 probe 结果不证明这些新增角色已通过。
 
 准确代码 head `6ff18b2` 的普通与网络 CI 均成功，十一文件 setup、helper/setup 各 31 项、未筛选 payload 十个顶层及实际普通账户边界、完整 notices/Rust/PE/TUN/DLL 和精确清理门槛均通过。helper 包含创建时间不匹配和真实 restricted-medium 权限检查，无缺项/FAIL/SKIP。P12/P14 失败与后续各准确提交结果分别记录，不以文档 head 代替代码 head 的运行。高权限双进程与 restricted token 均不证明系统 UAC 同意/取消或真实 linked-token 路径；真实 UAC、替代账户明确拒绝、用户退出后同意、签名/可信发行来源和双端媒体仍待另行验收。
 
-核心 DLL 搜索补丁在同步入口、Tokio runtime 创建前调用 `SetDefaultDllDirectories`，成功后仅将程序目录与 System32 用于后续默认目录搜索，失败直接退出；不改 CLI。99ff 的一次性 VM 实际通过 network 15 项：保留三轮真实 TUN，另以两项 sibling DLL 正控制和有效 Wintun 仅在 CWD 或 PATH 的两项负测检查回退拒绝；自有资源清理及无关状态保护通过。此策略不涵盖 main 前的初始导入、已加载模块或显式路径，也不禁用 WinDivert 驱动；固定网络配置、受控子环境及核心子进程管理仍未实现，见[子进程 DLL 设计](superpowers/specs/2026-12-07-child-dll-search-design.md)。
+核心 DLL 搜索补丁在同步入口、Tokio runtime 创建前调用 `SetDefaultDllDirectories`，成功后仅将程序目录与 System32 用于后续默认目录搜索，失败直接退出；不改 CLI。99ff 的一次性 VM 实际通过 network 15 项：保留三轮真实 TUN，另以两项 sibling DLL 正控制和有效 Wintun 仅在 CWD 或 PATH 的两项负测检查回退拒绝；自有资源清理及无关状态保护通过。此策略不涵盖 main 前的初始导入、已加载模块或显式路径，也不禁用 WinDivert 驱动；新增固定网络配置、受控子环境与 Job 生命周期的验证另记，见[子进程 DLL 设计](superpowers/specs/2026-12-07-child-dll-search-design.md)。
 
 ## 手动剪贴板文本交换
 
@@ -87,6 +93,6 @@
 
 保留既有 Apollo 0.4.6 与网络配置。其他核对版本、候选模块及固定来源见[模块文档](modules.md)；调研版本不代表已在两端实测，也不是自动升级指令。
 
-桌面安装包包含 Electron 运行时、自有应用依赖和固定 croc 库构建的 Go 文件辅助程序；文件 relay 镜像复用同一辅助程序。构建随附实际编译依赖、嵌入词表及 Go 标准库的许可材料。外部媒体/组网引擎与驱动未捆绑。自有代码为 GPL-3.0-only，上游各自许可及版权声明继续适用；完整发行依赖、驱动和对应源码说明仍需核验，见[第三方声明](../THIRD_PARTY_NOTICES.md)。
+桌面构建包含 Electron 运行时、自有应用依赖、固定 croc 库构建的 Go 文件辅助程序和定位受保护网络安装的 Go helper 入口；文件 relay 镜像复用文件辅助程序。构建随附实际编译依赖、嵌入词表及 Go 标准库的许可材料。外部媒体引擎、EasyTier core/CLI 与驱动不进入桌面包。自有代码为 GPL-3.0-only，上游各自许可及版权声明继续适用；完整发行依赖、驱动和对应源码说明仍需核验，见[第三方声明](../THIRD_PARTY_NOTICES.md)。
 
 当前未实现文件夹、跨重启续传、自动剪贴板同步与富格式交换、隐私屏、内嵌视频、Windows 无人值守服务或自动组件安装。虚拟显示、编码能力、输入音频与系统版本兼容性由实际外部组件决定。

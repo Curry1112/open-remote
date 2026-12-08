@@ -3,6 +3,7 @@ export interface User { id: string; username: string }
 export interface Device {
   id: string; name: string; platform: string; address: string; network: Network;
   ownerId: string; online: boolean; lastSeen: string | null; createdAt: string;
+  networkGeneration: number | null; networkSequence: number;
 }
 export interface Session {
   id: string; deviceId: string; deviceName: string; address: string; network: Network;
@@ -17,7 +18,7 @@ export interface StreamProfile {
   codec: 'auto' | 'h264' | 'hevc' | 'av1'; fullscreen: boolean;
 }
 export interface LocalConfig {
-  serverUrl: string; deviceName: string; address: string; network: Network;
+  serverUrl: string; deviceName: string; address: string; network: Network; networkMode: 'external' | 'owned';
   moonlightPath: string; sunshinePath: string; easytierPath: string; tailscalePath: string;
   profile: StreamProfile; startAtLogin: boolean;
 }
@@ -46,11 +47,16 @@ export interface FileTask {
   id: string; sessionId: string; name: string; direction: 'send' | 'receive';
   phase: 'preparing' | 'running' | 'verifying';
 }
+export interface NetworkState {
+  status: 'idle' | 'joining' | 'waiting' | 'ready' | 'leaving' | 'stopped' | 'failed';
+  address: string | null; generation: number | null; sequence: number; error: string | null;
+}
 export interface LocalState {
   config: LocalConfig; user: User | null; deviceId: string | null;
   devices: Device[]; sessions: Session[]; incoming: Session[]; clipboard: ClipboardMessage[];
   filesAvailable: boolean; files: FileTransfer[]; fileTask: FileTask | null;
   diagnostics: Diagnostics; operation: {kind: 'pair' | 'stream'; deviceId: string; pin?: string} | null;
+  networkState: NetworkState;
   lastError: string | null; connected: boolean;
 }
 export interface AuditEvent {
@@ -62,6 +68,8 @@ export interface DesktopApi {
   authenticate(input: {mode: 'login' | 'register'; username: string; password: string; inviteCode?: string}): Promise<LocalState>;
   logout(): Promise<LocalState>;
   enroll(): Promise<LocalState>;
+  joinNetwork(): Promise<LocalState>;
+  leaveNetwork(): Promise<LocalState>;
   share(deviceId: string): Promise<{code: string; expiresAt: string}>;
   claim(code: string): Promise<LocalState>;
   revoke(deviceId: string): Promise<LocalState>;

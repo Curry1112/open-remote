@@ -8,11 +8,13 @@ import (
 )
 
 const (
-	manifestLimit  = 16 * 1024
-	upstreamCommit = "8428a89d2dabc94c97d370ec607c6ca142473626"
-	patchSHA256    = "284e1600846d293c932bb32364eaa21d00c53fe1de4e3cf0bdf55e8cabad9098"
-	protocSHA256   = "d7a207fb6eec0e4b1b6613be3b7d11905375b6fd1147a071116eb8e9f24ac53b"
-	wintunSHA256   = "e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce"
+	manifestLimit      = 16 * 1024
+	upstreamCommit     = "8428a89d2dabc94c97d370ec607c6ca142473626"
+	patchSHA256        = "93a5dcffe1840d21a296f855e1af05d9ddd7dfcf97d21e04b404b1aadb584e7d"
+	rustTunCommit      = "12378839e7985283df0e4fb536b7137230356db5"
+	rustTunPatchSHA256 = "dcf50176220d55351967e340012fb096b91390b4d831214d904b7d0b06ac04f9"
+	protocSHA256       = "d7a207fb6eec0e4b1b6613be3b7d11905375b6fd1147a071116eb8e9f24ac53b"
+	wintunSHA256       = "e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce"
 )
 
 var payloadNames = [...]string{"easytier-core.exe", "easytier-cli.exe", "wintun.dll", "build.json"}
@@ -64,11 +66,11 @@ func parseManifest(data []byte) (buildManifest, error) {
 	if len(data) > manifestLimit {
 		return buildManifest{}, invalid
 	}
-	fields, err := jsonObject(json.NewDecoder(bytes.NewReader(data)), []string{"upstreamCommit", "patchSha256", "protocSha256", "files"})
+	fields, err := jsonObject(json.NewDecoder(bytes.NewReader(data)), []string{"upstreamCommit", "patchSha256", "rustTunCommit", "rustTunPatchSha256", "protocSha256", "files"})
 	if err != nil {
 		return buildManifest{}, invalid
 	}
-	for name, expected := range map[string]string{"upstreamCommit": upstreamCommit, "patchSha256": patchSHA256, "protocSha256": protocSHA256} {
+	for name, expected := range map[string]string{"upstreamCommit": upstreamCommit, "patchSha256": patchSHA256, "rustTunCommit": rustTunCommit, "rustTunPatchSha256": rustTunPatchSHA256, "protocSha256": protocSHA256} {
 		var value string
 		if json.Unmarshal(fields[name], &value) != nil || value != expected {
 			return buildManifest{}, invalid

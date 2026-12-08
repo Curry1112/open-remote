@@ -50,6 +50,24 @@ test('new and legacy state load with an empty consumed-session list', async t =>
   } finally {await rm(dir,{recursive:true,force:true});}
 });
 
+test('legacy network configuration loads as external without rewriting the encrypted file', async () => {
+  const dir=await mkdtemp(join(tmpdir(),'open-remote-store-'));
+  const protector=createProtector();
+  try {
+    const path=join(dir,'state.bin');
+    const store=new SecureStore(path,protector);
+    const data=await store.load();
+    delete (data.config as Partial<typeof data.config>).networkMode;
+    const encrypted=protector.encryptString(JSON.stringify(data));
+    await writeFile(path,encrypted);
+
+    const loaded=await store.load();
+
+    assert.equal(loaded.config.networkMode,'external');
+    assert.deepEqual(await readFile(path),encrypted);
+  } finally {await rm(dir,{recursive:true,force:true});}
+});
+
 test('consumed sessions are encrypted on disk and survive reopen', async () => {
   const dir=await mkdtemp(join(tmpdir(),'open-remote-store-'));
   const protector=createProtector();
