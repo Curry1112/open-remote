@@ -20,6 +20,20 @@ $statements = @($packageLoop[0].Body.Statements | Where-Object {
     $collect
 })
 $noticeBlock = [scriptblock]::Create(($statements.Extent.Text -join "`n"))
+$artifactLoop = @($ast.FindAll({
+    param($node)
+    $node -is [Management.Automation.Language.ForEachStatementAst] -and
+        $node.Variable.VariablePath.UserPath -ceq 'line' -and
+        $node.Extent.Text.StartsWith('foreach ($line in $messages)', [StringComparison]::Ordinal)
+}, $true))
+if ($artifactLoop.Count -ne 1) { throw 'Expected one Cargo artifact collection loop.' }
+$artifactStatements = @($artifactLoop[0].Parent.Statements)
+$artifactIndex = [Array]::IndexOf($artifactStatements, $artifactLoop[0])
+if ($artifactIndex -lt 0 -or $artifactIndex + 1 -ge $artifactStatements.Count -or
+    -not $artifactStatements[$artifactIndex + 1].Extent.Text.StartsWith('if ($finished -ne 1', [StringComparison]::Ordinal)) {
+    throw 'Cargo artifact completeness check must follow collection.'
+}
+$artifactBlock = [scriptblock]::Create(($artifactStatements[$artifactIndex..($artifactIndex + 1)].Extent.Text -join "`n"))
 function Read-VerifiedUrl([string]$Url, [string]$Sha256) {
     if ($Url -cne 'https://example.invalid/fixed/LICENSE' -or (Get-ByteHash $fullText) -cne $Sha256) { throw 'Supplement download SHA256 differs.' }
     $script:downloads++
@@ -58,6 +72,85 @@ foreach ($target in $linkTargets) {
 }
 $passed.Add("EasyTier license symlink target preserves exact path across separators ($($linkTargets.Count) inputs)")
 try {
+    $sourcePath = Join-Path $fixture 'upstream'
+    $fixtureManifestPath = Join-Path $sourcePath 'easytier/Cargo.toml'
+    $target = 'x86_64-pc-windows-msvc'
+    $null = [IO.Directory]::CreateDirectory((Join-Path $sourcePath 'easytier'))
+    $releasePath = Join-Path $sourcePath "target/$target/release"
+    $null = [IO.Directory]::CreateDirectory($releasePath)
+    foreach ($case in @('different-payload-hash', 'wrong-target-path', 'wrong-manifest-path', 'relative-executable', 'empty-executable', 'directory-executable', 'duplicate-bin', 'package-id-mismatch', 'missing-bin')) {
+        $manifestPath = $fixtureManifestPath
+        $messages = [Collections.Generic.List[string]]::new()
+        $artifacts = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
+        $binaries = @{}
+        $finished = 0
+        $coreHashes = @{}
+        foreach ($name in @('easytier-core', 'easytier-cli')) {
+            $fileName = "$name.exe"
+            $payloadBytes = [Text.Encoding]::UTF8.GetBytes("payload $fileName")
+            $replayBytes = [Text.Encoding]::UTF8.GetBytes("replayed $fileName")
+            $coreHashes[$fileName] = Get-ByteHash $payloadBytes
+            $executablePath = Join-Path $releasePath $fileName
+            if ($case -ceq 'wrong-target-path' -and $name -ceq 'easytier-core') {
+                $executablePath = Join-Path $sourcePath "target/other/release/$fileName"
+            } elseif ($case -ceq 'relative-executable' -and $name -ceq 'easytier-core') {
+                $executablePath = "target/$target/release/$fileName"
+            }
+            if (-not [IO.Path]::IsPathFullyQualified($executablePath)) { $actualExecutablePath = Join-Path $releasePath $fileName } else { $actualExecutablePath = $executablePath }
+            if (Test-Path -LiteralPath $actualExecutablePath -PathType Container) {
+                [IO.Directory]::Delete($actualExecutablePath, $false)
+            } elseif (Test-Path -LiteralPath $actualExecutablePath) { [IO.File]::Delete($actualExecutablePath) }
+            $actualDirectory = Split-Path -Parent $actualExecutablePath
+            $null = [IO.Directory]::CreateDirectory($actualDirectory)
+            if ($case -ceq 'empty-executable' -and $name -ceq 'easytier-core') {
+                [IO.File]::WriteAllBytes($actualExecutablePath, [byte[]]@())
+            } elseif ($case -ceq 'directory-executable' -and $name -ceq 'easytier-core') {
+                $null = [IO.Directory]::CreateDirectory($actualExecutablePath)
+            } else { [IO.File]::WriteAllBytes($actualExecutablePath, $replayBytes) }
+            $artifactManifest = if ($case -ceq 'wrong-manifest-path' -and $name -ceq 'easytier-core') {
+                Join-Path $sourcePath 'other/Cargo.toml'
+            } else { $manifestPath }
+            $packageId = 'path+file:///fixture#easytier@2.6.4'
+            if ($case -ceq 'package-id-mismatch' -and $name -ceq 'easytier-cli') {
+                $packageId = 'path+file:///fixture#other@2.6.4'
+            }
+            if ($case -ne 'missing-bin' -or $name -ceq 'easytier-core') {
+                $messages.Add((ConvertTo-Json -InputObject @{
+                    reason = 'compiler-artifact'; package_id = $packageId; manifest_path = $artifactManifest
+                    target = @{ kind = @('bin'); name = $name }; executable = $executablePath
+                } -Compress -Depth 4))
+            }
+        }
+        if ($case -ceq 'duplicate-bin') {
+            $messages.Add((ConvertTo-Json -InputObject @{
+                reason = 'compiler-artifact'; package_id = 'path+file:///fixture#easytier@2.6.4'; manifest_path = $manifestPath
+                target = @{ kind = @('bin'); name = 'easytier-core' }; executable = (Join-Path $releasePath 'easytier-core.exe')
+            } -Compress -Depth 4))
+        }
+        $messages.Add('{"reason":"build-finished","success":true}')
+        $caught = ''
+        try { . $artifactBlock } catch { $caught = $_.Exception.Message }
+        if ($case -ceq 'different-payload-hash') {
+            if ($caught -ne '' -or $artifacts.Count -ne 1 -or $binaries.Count -ne 2) {
+                throw "Cargo replay should accept different bytes at the fixed target paths: error=$caught artifacts=$($artifacts.Count) binaries=$($binaries.Count) messages=$($messages.Count)"
+            }
+        } else {
+            $expectedRefusal = switch ($case) {
+                'wrong-target-path' { 'Cargo binary artifact has an unexpected target output path:*' }
+                'wrong-manifest-path' { 'Cargo binary artifact has an unexpected manifest path:*' }
+                'relative-executable' { 'Cargo binary artifact has no absolute executable path:*' }
+                { $_ -in @('empty-executable', 'directory-executable') } { 'Required nonempty regular file is unavailable:*' }
+                'duplicate-bin' { 'Cargo emitted a duplicate binary artifact:*' }
+                'package-id-mismatch' { 'Cargo artifact package identity changed.' }
+                'missing-bin' { 'Incomplete Cargo artifact evidence.' }
+            }
+            if ($caught -cnotlike $expectedRefusal) { throw "Wrong Cargo artifact refusal for ${case}: $caught" }
+        }
+        $passed.Add("Cargo artifact collection / $case")
+    }
+    $sourcePath = $fixture
+    $manifestPath = Join-Path $fixture 'Cargo.toml'
+
     foreach ($case in @('fixed-source', 'changed-source', 'missing-source', 'unknown-package', 'unknown-version', 'metadata-mismatch', 'wrong-origin', 'known-pointer', 'changed-pointer', 'unknown-pointer', 'bad-download', 'known-git', 'wrong-git-ref', 'git-workspace-mismatch', 'patched-tun', 'patched-tun-wrong-path', 'patched-tun-wrong-version', 'patched-tun-wrong-origin', 'patched-tun-changed-source')) {
         [IO.File]::WriteAllBytes($sourceFile, $sourceBytes)
         if ($case -in @('changed-source', 'patched-tun-changed-source')) { [IO.File]::AppendAllText($sourceFile, 'changed') }
@@ -214,6 +307,11 @@ try {
     foreach ($file in @($sourceFile, $pointerFile, $copyingFile)) {
         if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file }
     }
+    $sourceRoot = [IO.Path]::GetFullPath((Join-Path $fixture 'upstream'))
+    $fixturePrefix = [IO.Path]::GetFullPath($fixture).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
+    if ($sourceRoot.StartsWith($fixturePrefix, [StringComparison]::OrdinalIgnoreCase) -and (Test-Path -LiteralPath $sourceRoot)) {
+        Remove-Item -LiteralPath $sourceRoot -Recurse -Force
+    }
     [IO.Directory]::Delete($fixture, $false)
 }
-[pscustomobject]@{ check = 'actual Cargo notice block; filesystem and bytes only'; cases = $passed; count = $passed.Count; result = 'PASS' } | ConvertTo-Json -Depth 3
+[pscustomobject]@{ check = 'actual Cargo artifact and notice blocks; filesystem and bytes only'; cases = $passed; count = $passed.Count; result = 'PASS' } | ConvertTo-Json -Depth 3

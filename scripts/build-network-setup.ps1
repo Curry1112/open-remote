@@ -333,10 +333,11 @@ try {
                 if ([string]::IsNullOrWhiteSpace($message.executable) -or -not [IO.Path]::IsPathFullyQualified($message.executable)) {
                     throw "Cargo binary artifact has no absolute executable path: $name | $($message.executable)"
                 }
-                $actualHash = Get-ByteHash (Read-RequiredFile $message.executable)
-                if ($actualHash -cne $coreHashes[$name]) {
-                    throw "Cargo binary artifact does not bind to the current payload: $name | expected $($coreHashes[$name]) actual $actualHash path $($message.executable)"
+                $expectedExecutablePath = [IO.Path]::GetFullPath((Join-Path $sourcePath "target/$target/release/$name"))
+                if (-not [IO.Path]::GetFullPath($message.executable).Equals($expectedExecutablePath, [StringComparison]::OrdinalIgnoreCase)) {
+                    throw "Cargo binary artifact has an unexpected target output path: $name | expected $expectedExecutablePath actual $($message.executable)"
                 }
+                $null = Read-RequiredFile $message.executable
                 $binaries[$name] = $message.executable
             }
         }
