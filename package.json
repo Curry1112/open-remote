@@ -19,7 +19,7 @@
   "scripts": {
     "dev": "npm run dev --workspace @open-remote/desktop",
     "server": "npm run dev --workspace @open-remote/server",
-    "test": "node --test scripts/test-media-build.mjs && tsx --test packages/core/test/*.test.ts apps/server/test/*.test.ts apps/desktop/test/*.test.ts",
+    "test": "node --test scripts/test-media-build.mjs scripts/test-media-source.mjs scripts/test-network-artifact.mjs && tsx --test packages/core/test/*.test.ts apps/server/test/*.test.ts apps/desktop/test/*.test.ts",
     "test:engine": "go -C engines/transfer test -tags croc_no_tailcat ./...",
     "typecheck": "tsc --noEmit",
     "build": "node scripts/build.mjs",

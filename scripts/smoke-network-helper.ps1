@@ -64,6 +64,11 @@ try {
     $helperFile = Open-HelperSmokeFile $helperBinary
     $setupHash = Get-HelperSmokeHash $setupFile
     $helperHash = Get-HelperSmokeHash $helperFile
+    $expectedSetupHash = $env:OPEN_REMOTE_NETWORK_SETUP_SHA256
+    if ([string]::IsNullOrEmpty($expectedSetupHash) -or $expectedSetupHash -cnotmatch '^[0-9a-f]{64}$' -or
+        $setupHash.ToLowerInvariant() -cne $expectedSetupHash) {
+        throw 'Staged network artifact does not match the setup executable.'
+    }
     $inventory = Get-Content -LiteralPath $inventoryPath -Raw | ConvertFrom-Json -AsHashtable
     if ($inventory.files['network-helper.exe'] -cne $helperHash -or
         (Get-FileHash -LiteralPath $embeddedHelper -Algorithm SHA256).Hash.ToLowerInvariant() -cne $helperHash) {

@@ -4,7 +4,9 @@
 
 本项目自有代码采用根目录 [LICENSE](LICENSE) 的 GPL-3.0-only。依赖和独立上游保留各自许可证；本项目的许可声明不改变其版权、商标或附加组件条款。
 
-Windows 桌面构建随包提供 Moonlight Qt v6.2.0 官方 x64 portable 客户端。`scripts/media-manifest.mjs` 锁定 portable 资产和对应源码归档的 URL、大小、SHA-256 及源码提交；构建还会校验 ZIP 清单，并随包复制已核验的根 `LICENSE` 与 `MEDIA_SOURCE.txt`。完整源码归档只保存在被忽略的 `local/moonlight/` 构建暂存目录，不进入安装包，也没有合并到 Open Remote 源码。portable 包中的全部第三方组件、GPL 对应源码交付和最终再分发条件仍需单独审计，本节不构成完整法律结论。
+Windows 桌面构建随包提供 Moonlight Qt v6.2.0 官方 x64 portable 客户端。`scripts/media-manifest.mjs` 锁定 portable 资产和官方 `MoonlightSrc-6.2.0.tar.gz` 的 URL、大小、SHA-256 及源码提交；构建校验 ZIP 清单，并将原始源码归档随包放在 `resources/engines/media/sources/MoonlightSrc-6.2.0.tar.gz`，没有将源码合并进 Electron。`scripts/media-source.mjs` 固定校验归档内七份许可的成员名、大小和摘要：根许可保留为 `LICENSE.moonlight.txt`，其余为 `licenses/LICENSE.moonlight-common-c.txt`、`licenses/LICENSE.h264bitstream.txt`、`licenses/LICENSE.qmdnsengine.txt`、`licenses/LICENSE.ENet.txt`、`licenses/LICENSE.nanors.txt` 和 `licenses/LICENSE.SDL_GameControllerDB.txt`，均位于同一媒体目录并与客户端、原始归档一起纳入同一 manifest 和构建内嵌摘要。
+
+随包 `MEDIA_SOURCE.txt` 记录归档路径、七份许可的原始成员/输出映射，以及 Moonlight Qt、moonlight-common-c、qmdnsengine、SDL_GameControllerDB、ENet、nanors 六个固定 Git commit。提交来自已核查归档的 PAX 来源元数据，不证明 portable 实际链接了哪些外部依赖。该归档和许可不等于 Qt/FFmpeg/SDL/OpenSSL 等全部 Windows 库的对应源码、SDK、构建配置和专有运行时条款已交付或审计闭合；完整第三方声明、GPL/LGPL 对应源码与最终再分发条件仍需单独核查，见[源码交付设计](docs/superpowers/specs/2026-12-09-media-source-delivery-design.md)。
 
 ## 当前应用与构建依赖
 
@@ -36,7 +38,7 @@ Windows 桌面构建随包提供 Moonlight Qt v6.2.0 官方 x64 portable 客户�
 
 ### 独立网络 setup 验证
 
-`engines/network` 的独立 setup 与桌面安装包分开，真实载荷构建和原生执行限一次性 hosted VM，不上传 setup/helper EXE、网络核心或 DLL。准确前置提交 `99ff0b3167965f89c6705309b3cef33e1af7f6ec` 的[网络 CI 47790494467](https://github.com/Curry1112/open-remote/actions/runs/47790494467)已实际通过十文件完整许可构建、29 个 setup 原生子例及清理，同提交[普通 CI 47790494236](https://github.com/Curry1112/open-remote/actions/runs/47790494236)的未签名桌面产物仍不含网络载荷。构建入口 `scripts/build-network-setup.ps1` 要求同轮实际 core/CLI 与固定来源摘要一致，并内嵌根 GPL、EasyTier 根 LGPL、Wintun SDK 许可、完整第三方材料、补丁及 `SOURCE.txt`；清单不从目标机器目录取得删除授权。它不代表最终发行物已获法律或签名审计。
+`engines/network` 的独立 setup 与桌面安装包分开，真实载荷构建和原生执行限一次性 hosted VM。新 artifact producer 仅在全部 core/payload/helper/setup 验收及清理成功后上传本轮 setup 和其公开源码、许可、补丁及 inventory 记录，不上传 loose core/helper/DLL、私有网络材料或原生原始日志；setup 内仍嵌入完整十二文件载荷。`NETWORK_ARTIFACT.json` 记录 checkout commit、workflow run/attempt 和逐文件大小/摘要，不能独自证明发布者身份，也不是完整对应源码包。实际新产物仍待 fresh hosted 运行。准确前置提交 `99ff0b3167965f89c6705309b3cef33e1af7f6ec` 的[网络 CI 47790494467](https://github.com/Curry1112/open-remote/actions/runs/47790494467)已实际通过十文件完整许可构建、29 个 setup 原生子例及清理，同提交[普通 CI 47790494236](https://github.com/Curry1112/open-remote/actions/runs/47790494236)的未签名桌面产物仍不含网络载荷。构建入口 `scripts/build-network-setup.ps1` 要求同轮实际 core/CLI 与固定来源摘要一致，并内嵌根 GPL、EasyTier 根 LGPL、Wintun SDK 许可、完整第三方材料、补丁及 `SOURCE.txt`；清单不从目标机器目录取得删除授权。它不代表最终发行物已获法律或签名审计。
 
 自有 `network-helper.exe` 和 bootstrap 已在准确代码提交 `6ff18b21f643779fbcbbfe54ede2c806cce72723` 的[网络 CI 47868517056](https://github.com/Curry1112/open-remote/actions/runs/47868517056)通过原生验证，未进入桌面 resources。helper 由固定 Go 1.27.4 与既有 `golang.org/x/sys v0.50.0` 构建，不增加第三方依赖；自有代码继续采用根 GPL-3.0-only。setup 清单为十一文件，helper 为第四项、`build.json` 最后；`SOURCE.txt` 记录项目提交、helper 实际 SHA256、构建命令及 Go/x/sys 来源，复用完整 Go LICENSE 和 x/sys LICENSE/PATENTS。`build.json` 仍只描述原三份上游产物，不把自有 helper 当作 EasyTier 发行物。该轮十一文件完整材料构建、逐名 31 项 helper 与 31 项 setup 原生验证及清理均通过，0 FAIL/SKIP；此结果不代表真实 UAC、应用入网、签名或最终法律审计通过，详见[helper 规格](docs/superpowers/specs/2026-12-07-helper-bootstrap-design.md)及[验证记录 P17](docs/validation.md)。
 

@@ -82,6 +82,8 @@ docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.r
 
 隔离 Windows 使用同一次受控构建的独立机器级 setup 安装固定载荷后，在桌面保存“由本应用加入专用网络”，登录并主动点击加入。初始 waiting 不登记占位地址；helper 观察到真实 IPv4 后自动登记，地址显示只读。已有 external 设备改成 owned 前须先主动移除本机再重新登记，该操作会使旧共享与批准失效。按退出、注销或退出程序都会先清除本地地址和本程序媒体，再请求本轮 Job 清理；服务离线发布无法送达时由 45 秒心跳租约兜底。
 
+网络 setup 的新产出入口是 `Network core` workflow 的 `open-remote-network-windows-x64` 开发 artifact，保留七天。它只在当轮全部 native smoke 和清理通过、暂存目录与此前固定的 manifest 摘要再次一致后上传。目录含 `network-setup.exe`、嵌入载荷的公开许可/来源/补丁/清单和 `NETWORK_ARTIFACT.json`，没有私有组网材料。后者记录实际 checkout（PR 运行可能是合并提交）、repository、run/attempt 和逐文件摘要；获取时须核对该 workflow 的准确来源与成功状态，不能只相信可替换 JSON。当前尚未取得新流程的成功 hosted 产物，也没有桌面自动下载/安装入口。setup 未签名，只支持首次 install 与精确 uninstall，不提供接管已有目录或升级/回滚产品版本的承诺；在新一次性 Windows 验收完成前，不要用于正在串流的电脑。
+
 出现“清理未确认”时本次应用运行拒绝再次加入；不能把重新打开软件视为已经证明资源消失。即使不改原有配置，新实例也可能争用带宽、端口或网段，须先在可销毁的 Windows 系统中验证候选子网冲突拒绝与清理。两节点、真实 UAC 和媒体验收条件见[验收前置条件](superpowers/plans/2026-12-08-owned-network-acceptance-prerequisites.md)。
 
 ## 可选：独立 Headscale 控制面
@@ -151,7 +153,7 @@ docker compose --env-file deploy/.env -f deploy/compose.yaml start server
 
 ## Windows 安装与数据保留
 
-Windows x64 安装器为 `Open Remote Setup 0.1.0.exe`。使用当前 Windows 用户安装，可在向导中选择安装目录；桌面构建随包提供经过摘要校验的 Moonlight 控制端，但不会将它合并进 Electron 源码。安装器不包含或修改 Apollo/Sunshine 主机端、EasyTier/Tailscale 核心和显示/网卡驱动。随包 Moonlight 用自己的账户隔离配置，首次通过 Open Remote 配对时需再次在主机批准 PIN；现有外部 Moonlight 配置不会被导入或覆盖。当前产物未配置发布者代码签名或自动更新，实际连接仍依赖主机媒体组件与可达的管理服务/组网路径。
+Windows x64 安装器为 `Open Remote Setup 0.1.0.exe`。使用当前 Windows 用户安装，可在向导中选择安装目录；桌面构建随包提供经过摘要校验的 Moonlight 控制端、`resources/engines/media/sources/MoonlightSrc-6.2.0.tar.gz` 官方原始源码归档和七份根/子项目许可，全部由同一媒体 manifest 和构建内嵌摘要覆盖，源码未合并进 Electron。`MEDIA_SOURCE.txt` 记录六个固定源码提交和许可成员映射；Qt/FFmpeg/SDL/OpenSSL 等全部 Windows 依赖的对应源码、构建材料与完整发行许可仍待补齐，见[第三方声明](../THIRD_PARTY_NOTICES.md)。安装器不包含或修改 Apollo/Sunshine 主机端、EasyTier/Tailscale 核心和显示/网卡驱动。随包 Moonlight 用自己的账户隔离配置，首次通过 Open Remote 配对时需再次在主机批准 PIN；现有外部 Moonlight 配置不会被导入或覆盖。当前产物未配置发布者代码签名或自动更新，实际连接仍依赖主机媒体组件与可达的管理服务/组网路径。Apollo 独立目录和第二实例仍可能影响机器级共享状态，见[主机打包与共存合同](superpowers/specs/2026-12-09-apollo-host-packaging-contract.md)。
 
 本机账户与设备凭据通过当前 Windows 用户的系统加密保护，保存于默认 `%APPDATA%\Open Remote\state.bin`。普通卸载保留该目录，重装后会继续读取；卸载也可能保留 NSIS 的安装器缓存。卸载程序不等于注销账户、撤销设备、取消上游媒体配对或清除组网授权。设备交接前应分别处理这些授权；不要把加密文件可读取理解为服务器上的令牌仍有效，也不要将文件复制到另一个 Windows 用户后假定能解密。
 

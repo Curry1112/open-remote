@@ -1,20 +1,19 @@
 import {createHash} from 'node:crypto';
 import {createWriteStream, existsSync} from 'node:fs';
 import {mkdir, readFile, rename, rm, stat, writeFile} from 'node:fs/promises';
-import {gunzipSync} from 'node:zlib';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {pipeline} from 'node:stream/promises';
 import {Transform} from 'node:stream';
 import yauzl from 'yauzl';
 import {portable, source, validateArchiveEntries, verifyDigest} from './media-manifest.mjs';
+import {readMoonlightSource, sourcePins} from './media-source.mjs';
 import {verifyBundledMoonlight} from '../apps/desktop/src/bundled-media.ts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const staging = join(root, 'local/moonlight');
 const output = resolve(root, 'apps/desktop/engines/media');
 const prepared = join(staging, 'media-output');
-const sourceLicenseHash = '589ed823e9a84c56feb95ac58e7cf384626b9cbf4fda2a907bc36e103de1bad2';
 const preparedFixed = resolve(root, 'local/moonlight/media-output');
 const outputFixed = resolve(root, 'apps/desktop/engines/media');
 
@@ -64,31 +63,6 @@ async function fetchPinned(asset) {
     return bytes;
   }
   throw new Error(`Too many redirects while downloading ${asset.name}.`);
-}
-
-function sourceLicense(tarball) {
-  const archive = gunzipSync(tarball, {maxOutputLength: 50 * 1024 * 1024});
-  let offset = 0, license;
-  while (offset + 512 <= archive.length) {
-    const header = archive.subarray(offset, offset + 512);
-    if (header.every(byte => byte === 0)) break;
-    const name = header.subarray(0, 100).toString('utf8').replace(/\0.*$/s, '');
-    const prefix = header.subarray(345, 500).toString('utf8').replace(/\0.*$/s, '');
-    const fullName = prefix ? `${prefix}/${name}` : name;
-    const rawSize = header.subarray(124, 136).toString('ascii').replace(/\0.*$/s, '').trim();
-    if (!/^[0-7]+$/.test(rawSize)) throw new Error('Invalid Moonlight source tar member size.');
-    const size = Number.parseInt(rawSize, 8);
-    const body = offset + 512;
-    if (!Number.isSafeInteger(size) || body + size > archive.length) throw new Error('Truncated Moonlight source tar member.');
-    if (fullName === 'LICENSE' && (header[156] === 0 || header[156] === 48)) {
-      if (license || size > 128 * 1024) throw new Error('Unexpected root LICENSE in Moonlight source tarball.');
-      license = archive.subarray(body, body + size);
-    }
-    offset = body + Math.ceil(size / 512) * 512;
-  }
-  if (!license) throw new Error('Moonlight source archive has no root LICENSE file.');
-  verifyDigest(license, sourceLicenseHash);
-  return license;
 }
 
 async function archiveEntries(bytes) {
@@ -162,28 +136,46 @@ async function extractVerified(bytes, destination, entries) {
 await mkdir(staging, {recursive: true});
 const portableBytes = await fetchPinned(portable);
 const sourceBytes = await fetchPinned(source);
-const license = sourceLicense(sourceBytes);
+const deliveredSource = readMoonlightSource(sourceBytes);
 const entries = await archiveEntries(portableBytes);
 if (resolve(prepared) !== preparedFixed) throw new Error('Unexpected Moonlight staging output path.');
 await rm(prepared, {recursive: true, force: true});
 await mkdir(prepared, {recursive: true});
 const runtimeFiles = await extractVerified(portableBytes, prepared, entries);
-await writeFile(join(prepared, 'LICENSE.moonlight.txt'), license);
+const includedSourcePath = 'sources/MoonlightSrc-6.2.0.tar.gz';
+await mkdir(join(prepared, 'sources'), {recursive: true});
+await writeFile(join(prepared, includedSourcePath), deliveredSource.archive);
+for (const license of deliveredSource.licenses) {
+  const target = join(prepared, license.path);
+  await mkdir(dirname(target), {recursive: true});
+  await writeFile(target, license.bytes);
+}
 await writeFile(join(prepared, 'MEDIA_SOURCE.txt'), [
   'Moonlight portable x64 v6.2.0',
   `Official portable asset: ${portable.url}`,
   `Portable asset SHA-256: ${portable.sha256} (${portable.size} bytes)`,
   `Corresponding source: ${source.url}`,
+  `Included source archive: ${includedSourcePath}`,
   `Source archive SHA-256: ${source.sha256} (${source.size} bytes)`,
   `Source commit: ${source.commit}`,
-  'LICENSE.moonlight.txt is the exact root LICENSE from the verified source archive.',
-  'The portable archive contains no bundled THIRD-PARTY-LICENSES file; this provenance and license copy are not a complete license or redistribution audit.',
+  '',
+  'Reviewed source Git pins from the fixed source archive PAX metadata:',
+  ...sourcePins.map(pin => `${pin.path}: https://github.com/${pin.repository} @ ${pin.commit}`),
+  'These pins describe included source metadata; they do not establish external dependency binary correspondence.',
+  '',
+  'Exact license texts from the verified source archive (member -> output; SHA-256; bytes):',
+  ...deliveredSource.licenses.map(license => `${license.member} -> ${license.path}; ${license.sha256}; ${license.size}`),
+  '',
+  'The portable archive contains no bundled THIRD-PARTY-LICENSES file.',
+  'Qt, FFmpeg, SDL, OpenSSL and other external Windows dependency sources, notices, build configuration, SDK sources and proprietary runtime terms remain an unfinished closure.',
+  'The included archive and license texts are not a complete license, redistribution or reproducible-build certification.',
 ].join('\n') + '\n');
 const recordFile = async path => {
   const bytes = await readFile(join(prepared, path));
   return {path, size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex')};
 };
-const files = [...runtimeFiles, await recordFile('LICENSE.moonlight.txt'), await recordFile('MEDIA_SOURCE.txt')]
+const deliveredPaths = [includedSourcePath, ...deliveredSource.licenses.map(license => license.path), 'MEDIA_SOURCE.txt'];
+const files = [...runtimeFiles, ...await Promise.all(deliveredPaths.map(recordFile))]
   .sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
 const manifest = {
   schemaVersion: 1,

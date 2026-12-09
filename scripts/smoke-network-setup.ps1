@@ -20,7 +20,15 @@ foreach ($name in $testVariables) {
 $repoPath = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $sourcePath = Join-Path $repoPath 'local/network-core'
 $setupBinary = Join-Path $repoPath 'local/network-setup.exe'
-$setupHash = (Get-FileHash -LiteralPath $setupBinary -Algorithm SHA256).Hash
+$setupFile = $null
+$setupHash = $null
+
+function Get-SetupSmokeHash([IO.FileStream]$File) {
+    $File.Position = 0
+    $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($File)).ToLowerInvariant()
+    $File.Position = 0
+    return $hash
+}
 $runnerTemp = [IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\')
 $workPath = Join-Path $runnerTemp "open-remote-setup-$([guid]::NewGuid().ToString('N'))"
 if (-not [IO.Path]::GetFullPath($workPath).StartsWith("$runnerTemp\", [StringComparison]::OrdinalIgnoreCase)) {
@@ -30,6 +38,17 @@ New-Item -ItemType Directory -Path $workPath | Out-Null
 $testBinary = Join-Path $workPath 'setup.test.exe'
 $ownedUserSid = $null
 try {
+    $setupItem = Get-Item -LiteralPath $setupBinary -Force
+    if ($setupItem.PSIsContainer -or ($setupItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $setupItem.Length -eq 0) {
+        throw 'The current setup must be a nonempty regular file.'
+    }
+    $setupFile = [IO.File]::Open($setupBinary, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    $setupHash = Get-SetupSmokeHash $setupFile
+    $expectedSetupHash = $env:OPEN_REMOTE_NETWORK_SETUP_SHA256
+    if ([string]::IsNullOrEmpty($expectedSetupHash) -or $expectedSetupHash -cnotmatch '^[0-9a-f]{64}$' -or
+        $setupHash.ToLowerInvariant() -cne $expectedSetupHash) {
+        throw 'Staged network artifact does not match the setup executable.'
+    }
     & go -C (Join-Path $repoPath 'engines/network') test -mod=readonly -tags network_setup -c -o $testBinary
     if ($LASTEXITCODE -ne 0) { throw 'Network setup test compilation failed.' }
 
@@ -94,11 +113,15 @@ try {
             }
             Remove-Item -LiteralPath $workPath
         } finally {
-            if ((Get-FileHash -LiteralPath $setupBinary -Algorithm SHA256).Hash -cne $setupHash) {
-                throw 'Setup executable changed; preserving it.'
+            if ($null -ne $setupFile) {
+                try {
+                    if ((Get-SetupSmokeHash $setupFile) -cne $setupHash) {
+                        throw 'Setup executable changed; preserving it.'
+                    }
+                } finally { $setupFile.Dispose() }
+                Remove-Item -LiteralPath $setupBinary
+                if (Test-Path -LiteralPath $setupBinary) { throw 'The owned setup executable was not removed.' }
             }
-            Remove-Item -LiteralPath $setupBinary
-            if (Test-Path -LiteralPath $setupBinary) { throw 'The owned setup executable was not removed.' }
         }
     }
 }

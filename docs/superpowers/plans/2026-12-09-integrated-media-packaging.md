@@ -4,7 +4,7 @@
 
 **Goal:** Make the Windows Open Remote build self-contained for the control-side Moonlight client and expose a verified bundled-media boundary without changing existing external network or host configuration.
 
-**Architecture:** The build downloads exact upstream release assets into ignored staging, verifies SHA-256 and writes a manifest/license/source record. Electron packaging copies the verified media resources. Main-process component discovery resolves only the verified bundled Moonlight executable first, while the existing user-selected executable remains an explicit fallback. No media or network process is started automatically; existing external mode remains unchanged.
+**Architecture:** The build downloads exact upstream release assets into ignored staging and verifies SHA-256. Electron packaging copies the verified client, original `sources/MoonlightSrc-6.2.0.tar.gz`, seven root/embedded-project license texts and `MEDIA_SOURCE.txt` into `resources/engines/media`, covered by the same manifest and embedded digest. The source record includes six fixed source Git commits and original-member/output mappings; source is not merged into Electron, and Qt/FFmpeg/SDL/OpenSSL external dependency source/build materials and full redistribution review remain separate gates. Main-process component discovery resolves only the verified bundled Moonlight executable first, while the existing user-selected executable remains an explicit fallback. No media or network process is started automatically; existing external mode remains unchanged.
 
 **Tech Stack:** Node.js 24, TypeScript, Electron, electron-builder, GitHub release assets, SHA-256.
 
@@ -20,7 +20,7 @@
 - Test: `scripts/test-media-build.mjs`
 
 - [x] Define exact Moonlight x64 portable asset URL and SHA-256 from the reviewed v6.2.0 release, plus its corresponding-source archive. Keep staging under `local/` and reject unexpected file names, redirects outside approved HTTPS hosts, size overflow, and digest mismatches. Apollo remains outside this slice because its installer changes machine services and drivers.
-- [x] Build a verified `apps/desktop/engines/media` directory containing only the approved assets and `MEDIA_SOURCE.txt`; do not run installers or executables.
+- [x] Build a verified `apps/desktop/engines/media` directory containing only the approved assets and `MEDIA_SOURCE.txt`; the [source-delivery follow-up](2026-12-09-media-source-delivery.md) adds the unchanged official source archive and seven fixed license texts to the same manifest, with six source commit pins in the record. Do not run installers or executables.
 - [x] Add a pure manifest test that rejects changed hashes and unexpected files without network access.
 - [x] Call the media builder from `scripts/build.mjs` before desktop bundling and keep its output ignored.
 - [x] Bind the generated manifest to the same desktop build with an injected SHA-256; runtime verification must not trust a replaceable manifest alone. Run that same verifier on the prepared tree before publishing it; omit empty ZIP directories that are not file parents.

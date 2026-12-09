@@ -94,6 +94,6 @@
 
 保留既有 Apollo 0.4.6 与网络配置。其他核对版本、候选模块及固定来源见[模块文档](modules.md)；调研版本不代表已在两端实测，也不是自动升级指令。
 
-Windows 桌面构建包含 Electron 运行时、自有应用依赖、固定 croc 库构建的 Go 文件辅助程序、定位受保护网络安装的 Go helper 入口，以及经过固定摘要和清单校验的 Moonlight Qt 6.2.0 portable 客户端。构建随附实际编译依赖、嵌入词表及 Go 标准库的许可材料；Moonlight 随包附根许可证和来源记录，对应源码归档只留在忽略的构建暂存目录，不是嵌入式源码或当前桌面包内容。Apollo / Sunshine 主机端、EasyTier core/CLI 与驱动不进入桌面包。自有代码为 GPL-3.0-only，上游各自许可及版权声明继续适用；Moonlight 完整发行许可和源码交付审计仍未完成，见[第三方声明](../THIRD_PARTY_NOTICES.md)。
+Windows 桌面构建包含 Electron 运行时、自有应用依赖、固定 croc 库构建的 Go 文件辅助程序、定位受保护网络安装的 Go helper 入口，以及经过固定摘要和清单校验的 Moonlight Qt 6.2.0 portable 客户端。构建随附实际编译依赖、嵌入词表及 Go 标准库的许可材料；Moonlight 的官方原始源码归档位于 `resources/engines/media/sources/MoonlightSrc-6.2.0.tar.gz`，七份根/子项目许可和记录六个固定源码提交的 `MEDIA_SOURCE.txt` 与客户端纳入同一媒体 manifest 和构建内嵌摘要。源码未合并进 Electron；这份归档不等于 Qt/FFmpeg/SDL/OpenSSL 等全部 Windows 依赖的对应源码和构建材料已交付。Apollo / Sunshine 主机端、EasyTier/Tailscale 核心与驱动不进入桌面包。自有代码为 GPL-3.0-only，上游各自许可及版权声明继续适用；Moonlight 完整发行许可和外部依赖源码闭合仍未完成，见[第三方声明](../THIRD_PARTY_NOTICES.md)。
 
 当前未实现文件夹、跨重启续传、自动剪贴板同步与富格式交换、隐私屏、内嵌视频、Windows 无人值守服务或自动组件安装。虚拟显示、编码能力、输入音频与系统版本兼容性由实际外部组件决定。
