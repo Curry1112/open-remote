@@ -88,12 +88,13 @@ jobs:
       - name: Restore pinned source bytes
         run: |
           foreach ($path in @('local/upstream-easytier-v2.6.4', 'local/upstream-rust-tun')) {
-            git -C $path config core.autocrlf false
-            if ($LASTEXITCODE -ne 0) { throw "Could not disable line-ending conversion: $path" }
-            git -C $path restore --source=HEAD --worktree -- .
-            if ($LASTEXITCODE -ne 0) { throw "Could not restore pinned source bytes: $path" }
-            $status = @(git -C $path status --porcelain --untracked-files=all)
-            if ($LASTEXITCODE -ne 0 -or $status.Count -ne 0) { throw "Pinned source checkout is not clean: $path" }
+            git -C $path -c core.autocrlf=false -c core.eol=lf reset --hard HEAD
+            if ($LASTEXITCODE -ne 0) { throw "Could not reset pinned source bytes: $path" }
+            $status = @(git -C $path -c core.autocrlf=false status --porcelain --untracked-files=all)
+            if ($LASTEXITCODE -ne 0 -or $status.Count -ne 0) {
+              $status | ForEach-Object { Write-Error $_ }
+              throw "Pinned source checkout is not clean: $path"
+            }
           }
       - name: Install pinned Rust toolchain
         run: rustup toolchain install 1.95.0 --profile minimal --target x86_64-pc-windows-msvc
