@@ -2,9 +2,9 @@ FROM node:24.14.1-bookworm-slim AS build
 WORKDIR /app
 ENV ELECTRON_SKIP_BINARY_DOWNLOAD=1
 COPY . .
-RUN npm ci --ignore-scripts \
+RUN npm ci --workspace @open-remote/server --include-workspace-root --ignore-scripts \
     && npm run build:server \
-    && npm prune --omit=dev --ignore-scripts
+    && npm ci --workspace @open-remote/server --omit=dev --ignore-scripts
 
 FROM node:24.14.1-bookworm-slim AS runtime
 WORKDIR /app

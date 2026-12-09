@@ -1,0 +1,29 @@
+{
+  "name": "@open-remote/mobile",
+  "version": "0.1.0",
+  "private": true,
+  "license": "GPL-3.0-only",
+  "main": "index.ts",
+  "scripts": {
+    "start": "expo start --dev-client",
+    "android": "expo run:android",
+    "ios": "expo run:ios",
+    "test": "node test/run.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "export": "expo export --platform android --platform ios --output-dir dist --max-workers 2"
+  },
+  "dependencies": {
+    "@open-remote/core": "0.1.0",
+    "expo": "58.1.2",
+    "expo-clipboard": "58.0.4",
+    "expo-dev-client": "58.0.22",
+    "expo-secure-store": "58.0.4",
+    "react": "19.3.0",
+    "react-native": "0.88.2",
+    "react-native-safe-area-context": "5.11.1"
+  },
+  "devDependencies": {
+    "@types/react-test-renderer": "19.1.0",
+    "react-test-renderer": "19.3.0"
+  }
+}

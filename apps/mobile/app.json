@@ -1,0 +1,19 @@
+{
+  "expo": {
+    "name": "Open Remote",
+    "slug": "open-remote-mobile",
+    "version": "0.1.0",
+    "scheme": "openremote",
+    "orientation": "default",
+    "platforms": ["android", "ios"],
+    "ios": {
+      "bundleIdentifier": "org.openremote.mobile",
+      "supportsTablet": true
+    },
+    "android": {
+      "package": "org.openremote.mobile",
+      "permissions": []
+    },
+    "plugins": ["expo-secure-store"]
+  }
+}

@@ -10,6 +10,7 @@
 | --- | --- |
 | 管理服务 | Fastify + SQLite；邀请码注册、登录/退出、独立用户与设备凭据、心跳、一次性限时分享码、会话申请/批准/拒绝/结束、撤销共享和审计。 |
 | Windows 桌面 | Electron + React；设备、设置、诊断与审计页面；托盘、入站申请通知、登录系统后启动；系统凭据加密存储。 |
+| Android / iOS 管理端 | React Native + Expo；登录、安全保存凭据、设备分享/认领、会话申请/审批/结束、复制绑定地址。手机串流使用另外安装的 Moonlight 和已有 VPN；构建及实机边界见[移动端说明](apps/mobile/README.md)。 |
 | 剪贴板文本 | 已批准会话内手动双向收发；发送/接收经本机确认，最多 16 KiB、2 分钟有效、一次领取；界面只展示元数据。 |
 | 文件传输 | 复用固定版本 croc 库；已批准会话内双向发送单个文件（最多 2 GiB），接收确认、SHA-256 校验、不覆盖、取消与撤销。需要配置私有 IPv4 文件中继。 |
 | 媒体入口 | Windows 桌面构建校验并随包提供官方 Moonlight Qt 6.2.0 控制端程序；Open Remote 用独立账户配置目录调用配对、应用列表和串流命令，画面仍显示在 Moonlight 原生窗口。 |
@@ -60,6 +61,8 @@ npm run server
 npm test
 npm run test:engine
 npm run typecheck
+npm run typecheck:mobile
+npm run export:mobile
 npm run smoke:desktop
 npm run smoke:files
 npm run build:server
@@ -88,6 +91,7 @@ npm run package:win
 - [上游版本与模块边界](docs/modules.md)
 - [文件传输与私有中继](docs/file-transfer.md)
 - [双端串流与虚拟显示验收](docs/streaming-acceptance.md)
+- [Android / iOS 源码、构建与使用](apps/mobile/README.md)
 - [上游许可与来源说明](THIRD_PARTY_NOTICES.md)
 
 ## 许可
