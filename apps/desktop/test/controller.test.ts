@@ -1,5 +1,8 @@
 import test,{type TestContext} from 'node:test';
 import assert from 'node:assert/strict';
+import {mkdtemp,readFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {createApp} from '../../server/src/index.ts';
 import {defaultConfig} from '@open-remote/core';
 import type {StoredState} from '../../../packages/core/src/secure-store.ts';
@@ -90,6 +93,44 @@ test('approved app names survive listing, saving, and streaming exactly', async 
       assert.equal(client.snapshot().operation,null);
     }
     assert.equal(executed.length,2);
+  } finally {await server.close();}
+});
+
+test('bundled Moonlight commands share a persistent account-scoped portable profile',async t=>{
+  const server=await createApp({databasePath:':memory:',inviteCode:'test-invite-code'});
+  const serverUrl=await server.listen({host:'127.0.0.1',port:0});
+  const userDataRoot=await mkdtemp(join(tmpdir(),'open-remote-media-controller-'));
+  t.after(()=>rm(userDataRoot,{recursive:true,force:true}));
+  const executions:{file:string;args:string[];cwd?:string}[]=[],launches:{file:string;args:string[];cwd?:string;terminate:()=>void}[]=[];
+  const make=async(name:string,address:string,bundled:boolean)=>{
+    let saved:StoredState={config:{...defaultConfig(),serverUrl,deviceName:name,address,network:'manual'},user:null,token:null,deviceId:null,deviceToken:null,deviceOwnerId:null};
+    const controller=new Controller({store:{load:async()=>structuredClone(saved),save:async(value:StoredState)=>{saved=structuredClone(value);}},
+      userDataRoot:bundled?userDataRoot:undefined,
+      inspect:async()=>({components:[{id:'moonlight',name:'Moonlight',installed:true,path:bundled?'Bundled Moonlight.exe':'External Moonlight.exe',...(bundled?{source:'bundled' as const}:{source:'external' as const})}],peers:[],warnings:[]}),
+      execute:async(file,args,_timeout,options)=>{executions.push({file,args,...(options?.cwd?{cwd:options.cwd}:{})});return 'Desktop\n';},
+      launch:(file,args,options)=>{let terminated=false;const child={file,args,...(options?.cwd?{cwd:options.cwd}:{}),terminate:()=>{terminated=true;}};launches.push(child);return {terminate:child.terminate,onExit:()=>{}};}});
+    await controller.initialize();
+    await controller.authenticate({mode:'register',username:name,password:'test-controller-password-123',inviteCode:'test-invite-code'});
+    return controller;
+  };
+  try {
+    const host=await make('bundle-host','10.42.0.1',false),client=await make('bundle-client','10.42.0.2',true);
+    await host.enroll();
+    const deviceId=host.snapshot().deviceId!;
+    const share=await host.share(deviceId);await client.claim(share.code);await client.request(deviceId);
+    await host.refresh(true);await host.decide(host.snapshot().incoming[0].id,true);await client.refresh(true);
+    assert.deepEqual(await client.listApps(deviceId),['Desktop']);
+    await client.pair(deviceId);await client.stop();
+    await client.request(deviceId);await host.refresh(true);await host.decide(host.snapshot().incoming[0].id,true);await client.refresh(true);
+    await client.stream(deviceId);
+    const profile=executions[0].cwd!;
+    assert.ok(profile.startsWith(join(userDataRoot,'moonlight')));
+    assert.ok(executions.every(call=>call.cwd===profile));
+    assert.ok(launches.every(call=>call.cwd===profile));
+    assert.deepEqual(await readFile(join(profile,'portable.dat')),Buffer.alloc(0));
+    await client.shutdown();
+    assert.equal(launches.filter(call=>call.cwd===profile).length,2);
+    assert.deepEqual(launches.map(call=>call.cwd),[profile,profile]);
   } finally {await server.close();}
 });
 

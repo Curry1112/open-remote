@@ -1,6 +1,6 @@
 # 验证记录与验收边界
 
-核对日期：**2026-12-08**；本页时间均为北京时间（Asia/Shanghai）。本页区分既有串流环境的历史证据、Open Remote 的代码与构建验证，以及仍需真实设备完成的产品验收。历史环境曾经可用，不等于新产品已经完成双端或异地验收。
+核对日期：**2026-12-09**；本页时间均为北京时间（Asia/Shanghai）。本页区分既有串流环境的历史证据、Open Remote 的代码与构建验证，以及仍需真实设备完成的产品验收。历史环境曾经可用，不等于新产品已经完成双端或异地验收。
 
 ## 证据来源与保护范围
 
@@ -30,8 +30,11 @@
 | P19 | 本片本地媒体会话授权与加密状态修复（本行仅记录本机结果） | Controller **13/13**、SecureStore **32/32**（含 25 个畸形输入子例）；完整 `npm test` 共 **147 项，146 PASS、0 FAIL、1 SKIP**。跳过项是既有 Windows 源文件符号链接测试，因当前环境缺少 Developer Mode/创建权限；`npm run typecheck`、`npm run build` 均 exit 0。新增六个控制器场景、前轮三个退出/停止及 end 挂起或 503 场景，以及 SecureStore 回归均先失败后通过。测试使用隔离临时 Fastify 服务、受控媒体进程与临时加密状态文件；没有实际 Moonlight 画面或跨省测试。P16–P18 的 CI 不覆盖本修复。 |
 | P20 | 应用自有网络加入/退出，本机纯逻辑与源码审查 | 最终 `npm test` **211 项：210 PASS、0 FAIL、1 SKIP**，跳过项仍是既有 Windows 源文件 symlink 创建权限限制；`npm run typecheck`、`npm run build` exit 0。明确筛选的 Go 协议、策略、伪造 OS 行、清单与来源检查 **324 PASS（11 顶层＋313 子例）、0 FAIL/SKIP**；notice 纯文件检查 **31 PASS**，Go `./...` compile-only 和两份固定源补丁的正向 apply check 通过。独立审查覆盖 native helper 生命周期、实际 patched Rust 与跨层契约。尚无本批修改的 fresh hosted Rust/原生执行结果，既有 [6945f548 网络 CI](https://github.com/Curry1112/open-remote/actions/runs/47888108797) 也不覆盖本批改动。 |
 | P21 | Cargo replay artifact 与已打包 payload 的构建校验 | `scripts/test-network-notices.ps1` **40 项 PASS**，含合成 Cargo JSON/文件 fixture：payload 哈希不同但固定 Cargo target 输出路径有效时接受；错误 manifest/target、相对路径、空文件、目录、重复 package/bin 和缺失 bin 均拒绝。Network core 诊断 **9 项 PASS**、指定 Go 协议/策略测试 PASS、两个 PowerShell 文件解析通过、`git diff --check` 通过。未运行 Cargo、原生 helper、TUN 或 setup。既有 [Network core CI 48074248097](https://github.com/Curry1112/open-remote/actions/runs/48074248097) 对诊断提交 `57144a1` 在 Windows job 开始前因 GitHub 账户付款/支出额度失败，job 没有任何 step 日志；因此既未验证诊断改动，也未验证本修复的 Windows builder。 |
+| P22 | 随包 Moonlight 控制端，本机测试、构建与静态打包检查 | 离线归档校验 **3 PASS**；TypeScript 测试 **221 项：220 PASS、0 FAIL、1 SKIP**，仍跳过既有 Windows 源文件 symlink 权限检查。`npm run typecheck`、`npm run build`、`npm run package:win` exit 0。官方 6.2.0 portable 包的 **286 个运行/声明文件**通过实际运行时校验器及打包前后逐字比较，ASAR 主进程绑定同一 manifest 摘要。首次真实资源检查发现 ZIP 空目录不符合运行时清单，先在构建中复现失败，再仅保留有文件的父目录；构建现在发布资源前调用同一运行时校验器。没有启动 Moonlight、安装器、helper 或网络核心；不覆盖安装生命周期、真实媒体或完整发行许可审计。 |
 
 P20 的服务实现包含精确 SQLite v1→v2 迁移与两进程争用回归、受认证且不缓存的 bootstrap、generation CAS、严格递增 heartbeat，以及地址失效/变化时撤销旧会话、剪贴板和文件凭据。桌面只把动态地址放在运行态；固定 broker 仅经 framed stdin 接收材料，协议失败或 EOF 先撤销 ready，后等待有界清理。回归还覆盖取消发生在协议失败之后的清理期限，以及设备在远端被删除后保留账号登录并重新登记。旧配置和默认配置继续使用 external；现有 external PATCH/heartbeat 与受控串流测试保留。
+
+P22 的本机未签名安装包 `release/Open Remote Setup 0.1.0.exe` 为 **159,410,106 字节**，SHA256 `df2f4d45441d7b6f381806113da1ce0850ac89c2d6740b4644e6392c4fb9104c`；媒体 manifest SHA256 为 `dd9f7cf77827a6416a7487d89d8c0aedf34359456065fff394df7872ea200d03`。静态检查使用 `release/win-unpacked`，没有执行安装器或应用。主机 Apollo/Sunshine、EasyTier/Tailscale 核心和驱动仍未随桌面包提供。随包 Moonlight 使用服务 origin 与账户隔离的 portable 配置，首次连接需另行配对；不导入现有客户端凭据。官方源码归档保存在忽略的构建暂存目录，未合并到仓库或随安装包交付；根许可证与来源记录不能代替完整对应源码及第三方再分发审计。
 
 本批固定来源为 EasyTier `8428a89d2dabc94c97d370ec607c6ca142473626` 和 rust-tun `12378839e7985283df0e4fb536b7137230356db5`；补丁 SHA256 分别为 `93a5dcffe1840d21a296f855e1af05d9ddd7dfcf97d21e04b404b1aadb584e7d`、`dcf50176220d55351967e340012fb096b91390b4d831214d904b7d0b06ac04f9`。setup 来源与 inventory 已扩展为十二文件；桌面构建只增加 broker/locator 和 Go/x/sys 许可，不包含 EasyTier core/CLI/Wintun。上述摘要是源补丁摘要，不是经过原生执行验收的发行物摘要。
 

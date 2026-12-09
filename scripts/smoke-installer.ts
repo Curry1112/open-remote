@@ -75,6 +75,18 @@ async function installedFilesAndRegistration() {
     ['resources/engines/THIRD_PARTY_LICENSES.txt','apps/desktop/engines/THIRD_PARTY_LICENSES.txt'],
   ];
   for(const [target,source] of copies)assert.ok((await readFile(join(installDir,target))).equals(await readFile(resolve(source))),`Installed bytes differ from the current build: ${target}`);
+  const mediaRoot=resolve('apps/desktop/engines/media');
+  const mediaManifestBytes=await readFile(join(mediaRoot,'MEDIA_MANIFEST.json'));
+  const bundledManifest=JSON.parse(mediaManifestBytes.toString('utf8')) as {files?:{path?:string}[]};
+  assert.ok(bundledManifest.files?.some(file=>file.path==='Moonlight.exe'),'Bundled media manifest must name Moonlight.exe');
+  for(const file of ['LICENSE.moonlight.txt','MEDIA_SOURCE.txt'])assert.ok(bundledManifest.files?.some(item=>item.path===file),`Bundled media manifest must name ${file}`);
+  for(const item of bundledManifest.files??[]) {
+    assert.ok(typeof item.path==='string'&&item.path.length>0&&!item.path.includes('\\')&&item.path.split('/').every(part=>part&&part!=='.'&&part!=='..'),`Unsafe bundled media manifest path: ${String(item.path)}`);
+    const source=join(mediaRoot,...item.path.split('/')),target=join(installDir,'resources','engines','media',...item.path.split('/'));
+    assert.ok((await stat(target)).isFile(),`Bundled media file is missing: ${item.path}`);
+    assert.ok((await readFile(target)).equals(await readFile(source)),`Installed bundled media differs from the current build: ${item.path}`);
+  }
+  assert.ok((await readFile(join(installDir,'resources','engines','media','MEDIA_MANIFEST.json'))).equals(mediaManifestBytes),'Installed media manifest differs from the current build.');
   for(const shortcut of shortcuts)assert.ok(existsSync(shortcut),`Installed shortcut missing: ${shortcut}`);
   const targets=await powershell(`$shell=New-Object -ComObject WScript.Shell; @(${shortcuts.map(literal).join(',')} | ForEach-Object {$shell.CreateShortcut($_).TargetPath}) | ConvertTo-Json -Compress`);
   assert.deepEqual(targets.map((target:string)=>target.toLowerCase()),[executable,executable].map(target=>target.toLowerCase()));

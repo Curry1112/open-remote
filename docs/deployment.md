@@ -1,6 +1,6 @@
 # 部署与运行
 
-管理服务、媒体串流和网络中继是三个独立部分。这里的 Compose 部署管理服务及其 HTTPS 入口；媒体仍由两端已有 Apollo/Sunshine 与 Moonlight 运行。默认复用现有 EasyTier/Tailscale，不改变本机组网、DNS、Apollo 或虚拟显示驱动。
+管理服务、媒体串流和网络中继是三个独立部分。这里的 Compose 部署管理服务及其 HTTPS 入口；Windows 控制端由 Open Remote 随包提供 Moonlight，主机端仍使用已有 Apollo/Sunshine。默认复用现有 EasyTier/Tailscale，不改变本机组网、DNS、Apollo 或虚拟显示驱动。
 
 本部署范围为单租户或受信任的小规模设备。应用内分享授权不能代替媒体引擎配对和网络 ACL；撤销账户分享后，如需彻底撤销上游访问，仍应在 Apollo/Sunshine 取消配对并限制网络访问。
 
@@ -151,7 +151,7 @@ docker compose --env-file deploy/.env -f deploy/compose.yaml start server
 
 ## Windows 安装与数据保留
 
-Windows x64 安装器为 `Open Remote Setup 0.1.0.exe`。使用当前 Windows 用户安装，可在向导中选择安装目录；安装器不包含或修改 Apollo/Sunshine、Moonlight、EasyTier/Tailscale 和显示/网卡驱动。当前产物未配置发布者代码签名或自动更新，实际连接仍依赖两端已有组件与可达的管理服务。
+Windows x64 安装器为 `Open Remote Setup 0.1.0.exe`。使用当前 Windows 用户安装，可在向导中选择安装目录；桌面构建随包提供经过摘要校验的 Moonlight 控制端，但不会将它合并进 Electron 源码。安装器不包含或修改 Apollo/Sunshine 主机端、EasyTier/Tailscale 核心和显示/网卡驱动。随包 Moonlight 用自己的账户隔离配置，首次通过 Open Remote 配对时需再次在主机批准 PIN；现有外部 Moonlight 配置不会被导入或覆盖。当前产物未配置发布者代码签名或自动更新，实际连接仍依赖主机媒体组件与可达的管理服务/组网路径。
 
 本机账户与设备凭据通过当前 Windows 用户的系统加密保护，保存于默认 `%APPDATA%\Open Remote\state.bin`。普通卸载保留该目录，重装后会继续读取；卸载也可能保留 NSIS 的安装器缓存。卸载程序不等于注销账户、撤销设备、取消上游媒体配对或清除组网授权。设备交接前应分别处理这些授权；不要把加密文件可读取理解为服务器上的令牌仍有效，也不要将文件复制到另一个 Windows 用户后假定能解密。
 
@@ -162,7 +162,7 @@ Windows x64 安装器为 `Open Remote Setup 0.1.0.exe`。使用当前 Windows �
 ## 两端连接验收
 
 1. 两端安装桌面入口，填同一 HTTPS 管理服务地址并使用注册码创建各自账户；登记真实设备与其可访问地址，完成分享码/人工批准。
-2. 保留已工作的 Apollo 0.4.6；在设置中选择真实 Moonlight 路径、上游主机地址与应用名称。应用名称可配置，不假设上游一定叫 `Desktop`。首次串流仍需被控端在 Apollo/Sunshine 输入 Moonlight PIN 批准配对。
+2. 保留已工作的 Apollo 0.4.6；Open Remote 默认使用随包 Moonlight，并填写上游主机地址与应用名称。应用名称可配置，不假设上游一定叫 `Desktop`。随包客户端首次串流前，仍需被控端在 Apollo/Sunshine 输入 Moonlight PIN 批准配对。
 3. 先试 1080p60，再逐步提高码率。记录直连/中继状态、丢包、RTT、编码/解码及实际输入到显示表现；不能把 ping 或编码耗时当成端到端交互延迟。
 4. 若使用 Tailscale，检查 `tailscale status` 与 `tailscale ping <自己明确选择的对端>`：短暂 DERP 后变为 `direct` 属正常协商，持续 `relay` 不代表可以承载期望码率。不要向未知 peer 发起测试。
 

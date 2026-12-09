@@ -19,7 +19,7 @@
   "scripts": {
     "dev": "npm run dev --workspace @open-remote/desktop",
     "server": "npm run dev --workspace @open-remote/server",
-    "test": "tsx --test packages/core/test/*.test.ts apps/server/test/*.test.ts apps/desktop/test/*.test.ts",
+    "test": "node --test scripts/test-media-build.mjs && tsx --test packages/core/test/*.test.ts apps/server/test/*.test.ts apps/desktop/test/*.test.ts",
     "test:engine": "go -C engines/transfer test -tags croc_no_tailcat ./...",
     "typecheck": "tsc --noEmit",
     "build": "node scripts/build.mjs",
@@ -39,6 +39,7 @@
     "esbuild": "0.28.2",
     "tsx": "4.23.15",
     "typescript": "7.0.2",
-    "vite": "8.4.1"
+    "vite": "8.4.1",
+    "yauzl": "3.2.0"
   }
 }

@@ -4,6 +4,8 @@
 
 本项目自有代码采用根目录 [LICENSE](LICENSE) 的 GPL-3.0-only。依赖和独立上游保留各自许可证；本项目的许可声明不改变其版权、商标或附加组件条款。
 
+Windows 桌面构建随包提供 Moonlight Qt v6.2.0 官方 x64 portable 客户端。`scripts/media-manifest.mjs` 锁定 portable 资产和对应源码归档的 URL、大小、SHA-256 及源码提交；构建还会校验 ZIP 清单，并随包复制已核验的根 `LICENSE` 与 `MEDIA_SOURCE.txt`。完整源码归档只保存在被忽略的 `local/moonlight/` 构建暂存目录，不进入安装包，也没有合并到 Open Remote 源码。portable 包中的全部第三方组件、GPL 对应源码交付和最终再分发条件仍需单独审计，本节不构成完整法律结论。
+
 ## 当前应用与构建依赖
 
 下列版本来自 `package-lock.json`。桌面运行时已随开发安装包分发；管理服务依赖由服务环境安装。构建/测试工具不因列在本表就被视为安装包运行功能。
@@ -44,12 +46,12 @@
 
 部分 registry 发布归档遗漏工作区根许可或只附指针、授权摘要。[固定补收表](engines/network/notice-supplements.json)按完整包身份绑定原始 manifest、VCS 信息及源码摘要，再收集固定提交的完整原文；仅两个 guarden 包的精确 `../LICENSE` 文件可由已固定的根许可替代，未知或变化的指针仍拒绝。CC0、MIT、Apache 和 MPL 的补充正文分别标明来源，保留原始归属与声明；OSI MIT 模板中的 YEAR/OWNER 不作为上游版权信息，模板不冒充该包原有 LICENSE。`SOURCE.txt` 记录补收表、来源文件和全文摘要。此构建材料检查不裁定声明之间的许可关系，也未核实 petgraph 图片等资源是否进入最终产物；不代表最终发行审计完成。
 
-当前 Windows 安装包不捆绑下列媒体引擎、网络核心或虚拟驱动，不自动下载、升级、改动上游代码或切换已有网络账户。桌面只调用用户已安装的 CLI、读取状态或打开本机主机设置。固定版本是兼容基线/调研记录，不表示这些版本已完成本产品双端实测。
+当前 Windows 安装包不捆绑下列主机媒体引擎、网络核心或虚拟驱动，不自动下载、升级、改动上游代码或切换已有网络账户。桌面随包提供 Moonlight 控制端；Apollo/Sunshine 主机端、EasyTier/Tailscale 核心和驱动仍由用户另行准备。固定版本是兼容基线/调研记录，不表示这些版本已完成本产品双端实测。
 
 | 项目 | 记录版本与用途 | 主许可证 | 官方来源 |
 | --- | --- | --- | --- |
 | Apollo | 0.4.6；保留已有被控端 | GPLv3 | [固定源码](https://github.com/ClassicOldSong/Apollo/tree/v0.4.6)、[LICENSE](https://github.com/ClassicOldSong/Apollo/blob/v0.4.6/LICENSE) |
-| Moonlight Qt | 6.2.0；控制端原生客户端 | GPLv3 | [固定源码](https://github.com/moonlight-stream/moonlight-qt/tree/v6.2.0)、[LICENSE](https://github.com/moonlight-stream/moonlight-qt/blob/v6.2.0/LICENSE) |
+| Moonlight Qt | 6.2.0；随包控制端原生客户端 | GPLv3 | [固定源码](https://github.com/moonlight-stream/moonlight-qt/tree/v6.2.0)、[LICENSE](https://github.com/moonlight-stream/moonlight-qt/blob/v6.2.0/LICENSE)、[portable release](https://github.com/moonlight-stream/moonlight-qt/releases/tag/v6.2.0) |
 | EasyTier | 2.6.4；复用已有网络，或显式选择私有中继 | LGPL-3.0 | [固定源码](https://github.com/EasyTier/EasyTier/tree/v2.6.4)、[LICENSE](https://github.com/EasyTier/EasyTier/blob/v2.6.4/LICENSE) |
 | Tailscale 开源核心 | 1.106.4；可选 `tailscaled` / `tailscale` 适配 | BSD-3-Clause | [固定源码与 LICENSE](https://github.com/tailscale/tailscale/blob/v1.106.4/LICENSE)、[开源边界](https://tailscale.com/opensource/) |
 | Sunshine | 可选 Apollo 替代主机；不自动替换现有版本 | GPLv3 | [源码与 LICENSE](https://github.com/SunshineStream/Sunshine) |
