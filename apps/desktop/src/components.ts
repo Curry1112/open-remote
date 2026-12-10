@@ -6,8 +6,9 @@ import {parseEasyTier,parseTailscale} from '@open-remote/core';
 import type {ComponentStatus,Diagnostics,LocalConfig} from '@open-remote/core';
 
 const exec=promisify(execFile);
-export async function execute(file:string,args:string[],timeout=10_000):Promise<string> {
-  const result=await exec(file,args,{windowsHide:true,timeout,maxBuffer:2*1024*1024,encoding:'utf8'});
+export interface ProcessOptions {cwd?:string}
+export async function execute(file:string,args:string[],timeout=10_000,options?:ProcessOptions):Promise<string> {
+  const result=await exec(file,args,{windowsHide:true,timeout,maxBuffer:2*1024*1024,encoding:'utf8',...(options?.cwd?{cwd:options.cwd}:{})});
   return result.stdout;
 }
 
@@ -18,8 +19,9 @@ export function checkExecutable(id:ComponentStatus['id'],path:string) {
   if (!componentNames[id]?.includes(basename(path).toLowerCase())) throw new Error('请选择该组件的正式 .exe 可执行文件');
 }
 
-export async function inspect(config:LocalConfig):Promise<Diagnostics> {
+export async function inspect(config:LocalConfig,options:{bundledMoonlightPath?:string;bundledMoonlightWarning?:string}={}):Promise<Diagnostics> {
   const warnings:string[]=[];
+  if(options.bundledMoonlightWarning)warnings.push(options.bundledMoonlightWarning);
   let processes: {Name:string;ExecutablePath:string|null}[]=[];
   let processesKnown=false;
   if (process.platform==='win32') {
@@ -51,11 +53,18 @@ export async function inspect(config:LocalConfig):Promise<Diagnostics> {
     const selected=config[`${id}Path`];
     let path=selected;
     let installed=false;
-    for (const candidate of selected?[selected]:candidates[id]) {
-      try {checkExecutable(id,candidate);await access(candidate);path=candidate;installed=true;break;} catch { /* Try only the documented installation locations. */ }
+    let source:ComponentStatus['source']='external';
+    const choices=id==='moonlight'&&options.bundledMoonlightPath
+      ?[options.bundledMoonlightPath,...(selected?[selected]:[])]:selected?[selected]:candidates[id];
+    for (const candidate of choices) {
+      try {
+        checkExecutable(id,candidate);await access(candidate);path=candidate;installed=true;
+        source=id==='moonlight'&&candidate===options.bundledMoonlightPath?'bundled':'external';
+        break;
+      } catch { /* Try only the documented installation locations. */ }
     }
     const processName=id==='easytier'?'easytier-core.exe':id==='tailscale'?'tailscaled.exe':componentNames[id][0];
-    components.push({id,name:labels[id],path,installed,running:processesKnown?processes.some(p=>p.Name.toLowerCase()===processName):undefined});
+    components.push({id,name:labels[id],path,installed,...(id==='moonlight'?{source}:{}),running:processesKnown?processes.some(p=>p.Name.toLowerCase()===processName):undefined});
   }
   const peers:Diagnostics['peers']=[];
   const network=components.find(c=>c.id===config.network);

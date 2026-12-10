@@ -1,8 +1,8 @@
 # Open Remote
 
-基于成熟开源组件的 Windows 远程控制与桌面串流整合项目。提供自己的账户、设备、分享授权、连接审批和桌面入口，媒体由已有 Apollo / Sunshine 与 Moonlight 处理，组网复用 EasyTier / Tailscale。
+基于成熟开源组件的 Windows 远程控制与桌面串流整合项目。提供自己的账户、设备、分享授权、连接审批和桌面入口；控制端随包提供官方 Moonlight 客户端，主机端使用已有 Apollo / Sunshine，组网复用 EasyTier / Tailscale。
 
-**当前状态（2026-12-08）：管理服务、Electron 界面和 Windows x64 安装包已构建，账户与权限流程已有自动测试，双向单文件已通过真实本机 relay 和 Windows Electron 收发验证，Linux 服务镜像已有健康检查证据。此前一次性 Windows CI 已验证按用户安装、同版本覆盖、卸载保留数据、重装，以及独立 helper bootstrap 与 setup。应用内自动入网的服务、界面和 broker/helper 源码已接通，新增原生路径和双节点验收按[验证记录](docs/validation.md)单独跟踪；此前成功不代表本次 join 已通过。真实 UAC、双端串流、跨版本升级/回退、登录自启、既有驱动共存及公网 TLS/中继部署仍待验收，当前产物是开发测试版。**
+**当前状态（2026-12-09）：管理服务、Electron 界面和 Windows x64 安装包已构建，账户与权限流程已有自动测试，双向单文件已通过真实本机 relay 和 Windows Electron 收发验证，Linux 服务镜像已有健康检查证据。本轮含 Moonlight 的安装包已在本机生成并完成静态资源校验，尚未运行安装或真实串流。此前一次性 Windows CI 已验证按用户安装、同版本覆盖、卸载保留数据、重装，以及独立 helper bootstrap 与 setup。应用内自动入网的服务、界面和 broker/helper 源码已接通，新增原生路径和双节点验收按[验证记录](docs/validation.md)单独跟踪；此前成功不代表本次 join 已通过。真实 UAC、双端串流、跨版本升级/回退、登录自启、既有驱动共存及公网 TLS/中继部署仍待验收，当前产物是开发测试版。**
 
 ## 已实现与边界
 
@@ -10,13 +10,14 @@
 | --- | --- |
 | 管理服务 | Fastify + SQLite；邀请码注册、登录/退出、独立用户与设备凭据、心跳、一次性限时分享码、会话申请/批准/拒绝/结束、撤销共享和审计。 |
 | Windows 桌面 | Electron + React；设备、设置、诊断与审计页面；托盘、入站申请通知、登录系统后启动；系统凭据加密存储。 |
+| Android / iOS 管理端 | React Native + Expo；登录、安全保存凭据、设备分享/认领、会话申请/审批/结束、复制绑定地址。手机串流使用另外安装的 Moonlight 和已有 VPN；构建及实机边界见[移动端说明](apps/mobile/README.md)。 |
 | 剪贴板文本 | 已批准会话内手动双向收发；发送/接收经本机确认，最多 16 KiB、2 分钟有效、一次领取；界面只展示元数据。 |
 | 文件传输 | 复用固定版本 croc 库；已批准会话内双向发送单个文件（最多 2 GiB），接收确认、SHA-256 校验、不覆盖、取消与撤销。需要配置私有 IPv4 文件中继。 |
-| 媒体入口 | 调用已安装 Moonlight 的配对、应用列表和串流命令；分辨率、帧率、码率、编码及应用名称可配置，画面显示在 Moonlight 原生窗口。 |
+| 媒体入口 | Windows 桌面构建校验并随包提供官方 Moonlight Qt 6.2.0 控制端程序；Open Remote 用独立账户配置目录调用配对、应用列表和串流命令，画面仍显示在 Moonlight 原生窗口。 |
 | 网络诊断 | 检测已有 Apollo / Sunshine、Moonlight、EasyTier、Tailscale，读取所选组网 CLI 实际返回的对端状态；不自动安装、登录、升级或修改网络。 |
 | 部署与打包 | 提供管理服务 + Caddy、可选 EasyTier 中继和 Headscale 配置；已生成 NSIS 安装包，Compose 配置已静态校验，服务镜像在 CI 通过启动与健康检查，公网部署尚未验收。 |
 
-未实现应用内独立组网入网、自动剪贴板同步及富文本/图片交换、隐私屏、内嵌视频窗口和 Windows 无人值守后台服务。文件首版不支持文件夹、覆盖、跨重启续传或并发本机任务。托盘运行及登录自启要求用户会话存在，不能替代系统服务。当前安装包包含自有 croc 文件辅助程序，不包含 Apollo / Sunshine、Moonlight、组网核心或虚拟显示/网卡驱动，也不会自动改变已有 Apollo 0.4.6、EasyTier 或 Tailscale 配置。
+应用内独立组网入网尚待原生与双节点验收；未实现自动剪贴板同步及富文本/图片交换、隐私屏、内嵌视频窗口和 Windows 无人值守后台服务。文件首版不支持文件夹、覆盖、跨重启续传或并发本机任务。托盘运行及登录自启要求用户会话存在，不能替代系统服务。桌面包包含自有 croc 文件辅助程序和 Moonlight 控制端。Moonlight 客户端、`resources/engines/media/sources/MoonlightSrc-6.2.0.tar.gz` 官方原始源码归档和七份根/子项目许可由同一媒体 manifest 与构建内嵌摘要覆盖；源码没有合并进 Electron。Apollo / Sunshine 主机端、EasyTier/Tailscale 核心或虚拟显示/网卡驱动不在桌面包内，也不会自动改变已有 Apollo 0.4.6、EasyTier 或 Tailscale 配置。随包 Moonlight 使用独立配置目录，不导入或改写外部 Moonlight 的配对凭据；首次通过本程序使用时需单独配对。`MEDIA_SOURCE.txt` 记录六个固定源码提交和许可原始成员映射；这些材料不等于已交付 Qt/FFmpeg/SDL/OpenSSL 等全部 Windows 依赖的对应源码、构建材料或完成发行许可审计，详见[第三方声明](THIRD_PARTY_NOTICES.md)。
 
 ## 本机开发
 
@@ -33,7 +34,7 @@ npm run server
 
 在另一终端执行 `npm run dev`，自动构建文件辅助程序后启动桌面界面，开发服务固定使用 `127.0.0.1:5173`。管理服务默认地址为 `http://127.0.0.1:8787`，可检查 `/health`。直连开发保持 `TRUST_PROXY` 未设置；远程管理服务地址必须为 HTTPS。
 
-先在设置中保存管理服务、本机名称、组网方式和另一端可到达的本机地址，再注册/登录并登记本机。组件诊断可以选择已经安装的 `.exe`，不会下载安装组件。两端使用同一管理服务，通过分享码授权，控制端申请连接，被控端或设备所有者批准后才可从本程序发起配对和串流。首次 Moonlight 配对仍需在 Apollo / Sunshine 输入 PIN；主机应用名称必须与实际应用列表一致，`Desktop` 只是默认值。
+先在设置中保存管理服务、本机名称、组网方式和另一端可到达的本机地址，再注册/登录并登记本机。主程序优先使用随包 Moonlight；组件诊断仍可选择外部 `.exe` 作为回退。两端使用同一管理服务，通过分享码授权，控制端申请连接，被控端或设备所有者批准后才可从本程序发起配对和串流。随包客户端首次配对仍需在 Apollo / Sunshine 输入 PIN；主机应用名称必须与实际应用列表一致，`Desktop` 只是默认值。
 
 读取列表后，若主机广播精确名称 `Virtual Display`，现有应用选择器会给出虚拟显示提示；选择并保存后可从「开始串流」启动。应用名称保留原样，包括首尾空格。**虚拟显示不保证物理屏熄灭，当前没有自动隐私屏开关。** 列表、画面和正常结束/撤销/掉线后的显示恢复需按[双端串流验收](docs/streaming-acceptance.md)在实际设备核对。
 
@@ -60,6 +61,8 @@ npm run server
 npm test
 npm run test:engine
 npm run typecheck
+npm run typecheck:mobile
+npm run export:mobile
 npm run smoke:desktop
 npm run smoke:files
 npm run build:server
@@ -69,9 +72,9 @@ npm run package:win
 
 `smoke:desktop` 在 Windows 上构建并启动真实 Electron，通过隔离的本机数据目录和临时管理服务检查界面、IPC、账户/设备流程、系统加密、剪贴板和文件收发。原生弹窗使用受控返回值，剪贴板和文件内容仍实际读写。测试保存 Electron 可枚举并读取的原始剪贴板格式，结束后条件恢复，如检测到用户新复制的内容则保留该内容；未暴露的系统专有格式无法保证恢复，烟测应在专用测试用户或 CI 中运行。`smoke:files` 另用真实辅助程序和独立本机 relay 验证双向文件、空文件、重名、取消和撤销，结果写入忽略的 `local/`。两项均不启动 Moonlight 或改变已有网络。`build:server` 不需要 Go；完整构建另生成文件辅助程序、依赖许可、Electron 主进程/preload 和界面。Windows 打包输出 `release/Open Remote Setup 0.1.0.exe` 与 `release/win-unpacked/`。当前配置为按用户安装，可选择目录，卸载默认保留应用数据；未配置发布者代码签名或自动更新发布。安装验收范围见下一段，跨版本升级/回退、登录自启、驱动共存及真实串流仍待验证。
 
-`npm run smoke:installer` 仅供一次性 GitHub 托管 Windows runner 在打包后执行。它实际安装并启动生成的 EXE，复用完整桌面烟测，再核对同版本重装、普通卸载清理和保留凭据后的重新打开；脚本拒绝普通开发机及自托管 runner。本轮打包态桌面 16 项、安装生命周期 8 项均通过；重开只证明离线加密状态可读，不证明服务令牌仍有效。真实结果和边界见[验证记录](docs/validation.md)，数据保留方式见[安装说明](docs/deployment.md#windows-安装与数据保留)。
+`npm run smoke:installer` 仅供一次性 GitHub 托管 Windows runner 在打包后执行。它实际安装并启动生成的 EXE，复用完整桌面烟测，再核对同版本重装、普通卸载清理和保留凭据后的重新打开；脚本拒绝普通开发机及自托管 runner。此前准确提交的打包态桌面 16 项、安装生命周期 8 项通过，本轮含源码归档的新安装包仍待 hosted 验收；重开只证明离线加密状态可读，不证明服务令牌仍有效。真实结果和边界见[验证记录](docs/validation.md)，数据保留方式见[安装说明](docs/deployment.md#windows-安装与数据保留)。
 
-独立的 `Network core` CI 用固定源码构建带 Windows 补丁的 EasyTier core/CLI，再验证真实 TUN/地址/路由、禁 RPC、DLL 搜索、强制终止清理及无关配置保护；owned 模式另固定 rust-tun create-only 与实际 LUID 投影。准确代码 head `6ff18b2` 已通过受保护 helper bootstrap 和十一文件 setup 各 31 个原生子例，含 restricted-medium 权限与精确清理。构建和运行脚本拒绝普通开发机与 self-hosted runner；不要伪造 runner 环境变量在现有电脑执行。桌面构建仅增加定位受保护安装的 helper 入口，EasyTier core/CLI 与驱动仍由独立 setup 提供，网络 CI 不上传载荷。默认和旧配置继续使用现有网络，用户主动加入才走新增流程；真实 UAC/linked-token、两台隔离 Windows 互通和媒体仍须验收，见[验证记录](docs/validation.md)和[验收前置条件](docs/superpowers/plans/2026-12-08-owned-network-acceptance-prerequisites.md)。
+独立的 `Network core` CI 用固定源码构建带 Windows 补丁的 EasyTier core/CLI，再验证真实 TUN/地址/路由、禁 RPC、DLL 搜索、强制终止清理及无关配置保护；owned 模式另固定 rust-tun create-only 与实际 LUID 投影。准确代码 head `6ff18b2` 已通过受保护 helper bootstrap 和十一文件 setup 各 31 个原生子例，含 restricted-medium 权限与精确清理。构建和运行脚本拒绝普通开发机与 self-hosted runner；不要伪造 runner 环境变量在现有电脑执行。桌面构建仅增加定位受保护安装的 helper 入口，EasyTier core/CLI 与驱动仍由独立 setup 提供。新流程仅在全部原生验收和清理成功后上传 `open-remote-network-windows-x64` 开发 artifact，包含本轮实际测试的 setup、固定源码/许可记录和逐文件摘要；尚待 fresh hosted 运行产生真实产物，不会直接装入桌面包。默认和旧配置继续使用现有网络，用户主动加入才走新增流程；真实 UAC/linked-token、两台隔离 Windows 互通和媒体仍须验收，见[验证记录](docs/validation.md)和[验收前置条件](docs/superpowers/plans/2026-12-08-owned-network-acceptance-prerequisites.md)。
 
 ## 网络与授权限制
 
@@ -88,6 +91,7 @@ npm run package:win
 - [上游版本与模块边界](docs/modules.md)
 - [文件传输与私有中继](docs/file-transfer.md)
 - [双端串流与虚拟显示验收](docs/streaming-acceptance.md)
+- [Android / iOS 源码、构建与使用](apps/mobile/README.md)
 - [上游许可与来源说明](THIRD_PARTY_NOTICES.md)
 
 ## 许可

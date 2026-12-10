@@ -7,11 +7,11 @@
 | 模块 | 核对版本／许可 | 复用方式与边界 | 官方来源 |
 | --- | --- | --- | --- |
 | Apollo | **v0.4.6，现有兼容基线**；GPLv3 | 保留已工作的 Windows 被控端。只做显式启动、设置与配对操作，不自动升级、重启或替换显示驱动。其 SudoVDA 虚拟显示驱动须单独核验许可、签名、安装与卸载，主仓库许可不能代替驱动审查。 | [固定 tag](https://github.com/ClassicOldSong/Apollo/tree/v0.4.6)、[LICENSE](https://github.com/ClassicOldSong/Apollo/blob/v0.4.6/LICENSE) |
-| Moonlight Qt | **v6.2.0**；GPLv3 | 使用原生 `list`、`pair`、`stream` 等 CLI 调度客户端。应用名称由用户配置并以主机实际列表为准，不硬编码 `Desktop`。视频、音频与输入仍由上游原生窗口承担；不宣称已内嵌统一视频界面。 | [固定 tag](https://github.com/moonlight-stream/moonlight-qt/tree/v6.2.0)、[LICENSE](https://github.com/moonlight-stream/moonlight-qt/blob/v6.2.0/LICENSE)、[官方设置指南](https://github.com/moonlight-stream/moonlight-docs/wiki/Setup-Guide) |
+| Moonlight Qt | **v6.2.0**；GPLv3 | Windows 桌面构建固定并随包提供官方 x64 portable 客户端，运行时通过原生 `list`、`pair`、`stream` CLI 调度。应用名称由用户配置并以主机实际列表为准，不硬编码 `Desktop`。视频、音频与输入仍由上游原生窗口承担；不宣称已内嵌统一视频界面。客户端使用 Open Remote 独立 portable 配置，需首次单独配对。官方原始 `sources/MoonlightSrc-6.2.0.tar.gz`、七份根/子项目许可与客户端纳入同一媒体 manifest，来源记录固定六个源码提交；源码没有合并进 Electron，Qt/FFmpeg/SDL/OpenSSL 等外部 Windows 依赖的对应源码、构建材料与完整发行许可仍待闭合。 | [固定 tag](https://github.com/moonlight-stream/moonlight-qt/tree/v6.2.0)、[LICENSE](https://github.com/moonlight-stream/moonlight-qt/blob/v6.2.0/LICENSE)、[官方设置指南](https://github.com/moonlight-stream/moonlight-docs/wiki/Setup-Guide) |
 | EasyTier | **v2.6.4**；LGPL-3.0 | 默认优先复用现有网络的虚拟 IP 与核心/CLI，不修改已安装服务。可显式部署本仓库的单租户私有公网中继。Windows 服务安装与生命周期已有 CLI；本产品不需要重写穿透协议。 | [固定 tag](https://github.com/EasyTier/EasyTier/tree/v2.6.4)、[LICENSE](https://github.com/EasyTier/EasyTier/blob/v2.6.4/LICENSE)、[CLI 源码](https://github.com/EasyTier/EasyTier/blob/v2.6.4/easytier/src/easytier-cli.rs) |
 | Tailscale 核心 | **v1.106.4**（调研版本，不自动替换本机版本）；BSD-3-Clause | 可选网络适配器，复用已有 `tailscaled`/`tailscale`。自有界面可调用开源核心和 CLI；官方 Windows/macOS/iOS GUI 包装层及托管控制面闭源，不作为自有开源代码分发。 | [固定 tag](https://github.com/tailscale/tailscale/tree/v1.106.4)、[LICENSE](https://github.com/tailscale/tailscale/blob/v1.106.4/LICENSE)、[官方开源边界](https://tailscale.com/opensource/) |
 
-Apollo v0.4.6 的兼容性不能仅由 Sunshine 当前文档推定。已保存的 Moonlight 配对证书、应用列表和虚拟显示配置都属于现有状态；升级或替换前要备份并在副本/测试设备验证。本项目不自动调用驱动安装器，也不将下载最新 Sunshine 作为修复旧 Apollo 的默认步骤。
+Apollo v0.4.6 的兼容性不能仅由 Sunshine 当前文档推定。已保存的 Moonlight 配对证书、应用列表和虚拟显示配置都属于现有状态；升级或替换前要备份并在副本/测试设备验证。本项目不自动调用驱动安装器，也不将下载最新 Sunshine 作为修复旧 Apollo 的默认步骤。Apollo 继续作为外部主机，独立目录不能证明同机并列运行安全；服务、驱动、显示、GPU 和音频的共享边界见[主机打包与共存合同](superpowers/specs/2026-12-09-apollo-host-packaging-contract.md)。
 
 Apollo v0.4.6 在现有虚拟显示驱动状态为 `OK` 时自动广播 `Virtual Display` 应用，标准 Moonlight 应用启动接口即可复用。Open Remote 沿用已有选择器，精确识别该名称并提示选择/保存；它只表明最近一次列表中包含此应用，不证明物理屏已隐藏或显示已恢复。[Apollo 固定源码](https://github.com/ClassicOldSong/Apollo/blob/0cd32abaaa141d262477d039ac447b38fe99c394/src/process.cpp#L1450-L1458)、[双端验收步骤](streaming-acceptance.md)
 
@@ -41,7 +41,7 @@ EasyTier 及 Tailscale 连接无公网 IPv4/IPv6 的两端时，先尝试穿透�
 
 EasyTier 公网节点默认允许其他虚拟网络借用转发；因此候选转发配置使用 `--private-mode true`，只接受相同网络名和密钥。它不是多租户账户系统。未来若加入互不信任租户，应先做网络隔离与授权设计，不能仅靠应用的分享码隐藏同网其他设备。[官方私有模式/转发说明](https://easytier.cn/en/guide/network/host-public-server.html)
 
-应用自有 Windows 网络核心的前置验证另固定到 `v2.6.4` / `8428a89d2dabc94c97d370ec607c6ca142473626`，以仓库内的 `engines/network/easytier-windows.patch` 删除 TUN 启动中的跨实例 NetworkList 清理、自动防火墙增删与网络 Private 分类。保留自有接口的地址、MTU、动态 DNS 注册及 NetBIOS 设置。Windows 接口枚举和 x86/x64 fake TCP 的 pnet 备用路径也被移除：主接口枚举失败会记录错误并返回空列表，WinDivert 失败直接报错，其他平台的 pnet 不变。独立 CI 从源构建 core/CLI，检查实际 PE 普通及延迟导入不含 Packet/wpcap，并加载同一固定源码中的 Wintun。它不替换用户现有 EasyTier，不包含在安装包或上传为网络二进制 artifact。固定工具、字节摘要、测试边界见[受控核心设计](superpowers/specs/2026-12-07-network-core-design.md)。
+应用自有 Windows 网络核心的前置验证另固定到 `v2.6.4` / `8428a89d2dabc94c97d370ec607c6ca142473626`，以仓库内的 `engines/network/easytier-windows.patch` 删除 TUN 启动中的跨实例 NetworkList 清理、自动防火墙增删与网络 Private 分类。保留自有接口的地址、MTU、动态 DNS 注册及 NetBIOS 设置。Windows 接口枚举和 x86/x64 fake TCP 的 pnet 备用路径也被移除：主接口枚举失败会记录错误并返回空列表，WinDivert 失败直接报错，其他平台的 pnet 不变。独立 CI 从源构建 core/CLI，检查实际 PE 普通及延迟导入不含 Packet/wpcap，并加载同一固定源码中的 Wintun。它不替换用户现有 EasyTier，不进入桌面包。新的独立 setup artifact 流程仍待 fresh hosted 运行产生真实产物，交付边界见[部署文档](deployment.md)。固定工具、字节摘要、测试边界见[受控核心设计](superpowers/specs/2026-12-07-network-core-design.md)。
 
 受控补丁另增加 `--disable-rpc`，显式跳过本地 API RPC 的创建和监听，默认值为 `false`。补丁现在精确限定五条上游源码/locale 路径；构建运行实际 clap 解析测试，系统检查保留两轮 RPC 并增加无 RPC 的第三轮。该开关不关闭 config-server 出站管理或 Magic DNS RPC，后续 helper 仍须禁止配置服务器、清理 `ET_*` 并固定 `accept_dns=false`。实现和验收范围见[无 RPC 设计](superpowers/specs/2026-12-07-network-no-rpc-design.md)，新代码实际运行结果以[现有 PR 检查及记录](https://github.com/Curry1112/open-remote/pull/1)为准。
 

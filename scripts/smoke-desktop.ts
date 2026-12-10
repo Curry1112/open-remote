@@ -97,6 +97,11 @@ try {
   await page.getByRole('heading',{name:'Smoke Host',exact:true}).waitFor();
   const state=await page.evaluate(()=>window.openRemote.state());
   assert.ok(state.deviceId);
+  assert.equal(state.diagnostics.components.find(component=>component.id==='moonlight')?.source,'bundled');
+  await page.getByRole('button',{name:'组件诊断',exact:true}).click();
+  await expect(page.getByText('随包客户端',{exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'设备',exact:true}).click();
+  checks.push('packaged UI reports the verified bundled Moonlight control client without launching it');
   assert.equal(state.config.profile.bitrate,20);
   checks.push('real UI registration and device enrollment');
   const request=async(path:string,method:string,body:unknown,token?:string)=>{

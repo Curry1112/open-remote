@@ -9,6 +9,9 @@ import {Controller} from './controller.ts';
 import {inspect,execute,checkExecutable} from './components.ts';
 import {FileEngine} from './file-engine.ts';
 import {NetworkEngine,NetworkEngineError,parseNetworkBrokerLocation} from './network-engine.ts';
+import {verifyBundledMoonlight} from './bundled-media.ts';
+
+declare const __OPEN_REMOTE_MEDIA_MANIFEST_SHA256__:string;
 
 if(process.env.OPEN_REMOTE_DATA_DIR&&!app.isPackaged)app.setPath('userData',process.env.OPEN_REMOTE_DATA_DIR);
 app.setName('Open Remote');
@@ -61,6 +64,15 @@ function id(value:unknown):string {
 }
 async function start() {
   await app.whenReady();
+  let bundledMoonlightPath:string|undefined,mediaWarning:string|undefined;
+  try {
+    const root=join(app.isPackaged?process.resourcesPath:app.getAppPath(),'engines','media');
+    const trustedDigest=typeof __OPEN_REMOTE_MEDIA_MANIFEST_SHA256__==='string'?__OPEN_REMOTE_MEDIA_MANIFEST_SHA256__:'';
+    bundledMoonlightPath=(await verifyBundledMoonlight(root,trustedDigest)).executablePath;
+  } catch(error) {
+    mediaWarning=`随包 Moonlight 校验失败，已回退到外部组件：${error instanceof Error?error.message:'资源无效'}`;
+  }
+  const inspectComponents=(config:LocalConfig)=>inspect(config,{bundledMoonlightPath,bundledMoonlightWarning:mediaWarning});
   app.on('second-instance',show);
   const store=new SecureStore(join(app.getPath('userData'),'state.bin'),{
     isEncryptionAvailable:()=>safeStorage.isEncryptionAvailable()&&(process.platform!=='linux'||safeStorage.getSelectedStorageBackend()!=='basic_text'),
@@ -72,8 +84,8 @@ async function start() {
     const locator=join(app.isPackaged?process.resourcesPath:app.getAppPath(),'engines','open-remote-network-helper.exe');
     return parseNetworkBrokerLocation(await execute(locator,['locate-v1']));
   });
-  controller=new Controller({store,inspect,execute,files:fileEngine,network:networkEngine,launch:(file,args)=>{
-    const child=spawn(file,args,{shell:false,windowsHide:true,stdio:'ignore'});
+  controller=new Controller({store,userDataRoot:app.getPath('userData'),inspect:inspectComponents,execute,files:fileEngine,network:networkEngine,launch:(file,args,options)=>{
+    const child=spawn(file,args,{shell:false,windowsHide:true,stdio:'ignore',...(options?.cwd?{cwd:options.cwd}:{})});
     let exitHandler:((code:number|null,error?:Error)=>void)|null=null;
     child.once('error',error=>exitHandler?.(null,error));
     child.once('exit',code=>exitHandler?.(code));

@@ -1,0 +1,102 @@
+name: Mobile
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'apps/mobile/**'
+      - 'packages/core/**'
+      - 'apps/server/**'
+      - 'package*.json'
+      - 'tsconfig.json'
+      - '.github/workflows/mobile.yml'
+  pull_request:
+    paths:
+      - 'apps/mobile/**'
+      - 'packages/core/**'
+      - 'apps/server/**'
+      - 'package*.json'
+      - 'tsconfig.json'
+      - '.github/workflows/mobile.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+  CI: 'true'
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24.14.1
+          cache: npm
+      - run: npm ci
+      - run: npm run test:mobile
+      - run: npm run typecheck:mobile
+      - run: npx --no-install tsx --test packages/core/test/management.test.ts apps/server/test/mobile-management.test.ts
+      - run: npm exec --workspace @open-remote/mobile -- expo install --check
+      - run: npm run export:mobile
+
+  android:
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24.14.1
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: npm ci
+      - name: Generate Android project
+        run: npm exec --workspace @open-remote/mobile -- expo prebuild --platform android --no-install
+      - name: Build standalone preview APK
+        working-directory: apps/mobile/android
+        run: ./gradlew :app:assembleRelease --no-daemon --max-workers 2 -PreactNativeArchitectures=arm64-v8a,x86_64
+      - uses: actions/upload-artifact@v6
+        with:
+          name: open-remote-android-preview
+          path: apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  ios-simulator:
+    needs: checks
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24.14.1
+          cache: npm
+      - run: npm ci
+      - name: Generate iOS project and install pods
+        run: npm exec --workspace @open-remote/mobile -- expo prebuild --platform ios
+      - name: Build unsigned simulator application
+        working-directory: apps/mobile
+        run: >-
+          xcodebuild -workspace ios/OpenRemote.xcworkspace -scheme OpenRemote
+          -configuration Release -sdk iphonesimulator
+          -destination 'generic/platform=iOS Simulator'
+          -derivedDataPath ios/build CODE_SIGNING_ALLOWED=NO
+      - name: Package simulator application
+        working-directory: apps/mobile
+        run: tar -czf open-remote-ios-simulator.tar.gz -C ios/build/Build/Products/Release-iphonesimulator OpenRemote.app
+      - uses: actions/upload-artifact@v6
+        with:
+          name: open-remote-ios-simulator
+          path: apps/mobile/open-remote-ios-simulator.tar.gz
+          if-no-files-found: error
+          retention-days: 7

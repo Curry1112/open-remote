@@ -25,6 +25,7 @@ export interface LocalConfig {
 export interface ComponentStatus {
   id: 'moonlight' | 'sunshine' | 'easytier' | 'tailscale';
   name: string; installed: boolean; path: string; running?: boolean;
+  source?: 'bundled' | 'external';
 }
 export interface Peer {
   name: string; address: string; path: 'direct' | 'relay' | 'unknown';

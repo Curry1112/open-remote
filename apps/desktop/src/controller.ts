@@ -7,13 +7,16 @@ import type {StoredState} from '../../../packages/core/src/secure-store.ts';
 import type {FileCredentials,FileEngine} from './file-engine.ts';
 import {NetworkEngineError,networkErrorMessage,type NetworkEngine,type NetworkObservation} from './network-engine.ts';
 import {validateNetworkBootstrap,type NetworkBootstrap} from '../../../packages/core/src/network-bootstrap.ts';
+import {prepareMoonlightProfile} from './bundled-media.ts';
+import type {ProcessOptions} from './components.ts';
 
 interface EngineProcess { terminate():void; onExit(callback:(code:number|null,error?:Error)=>void):void }
 interface Options {
   store:{load():Promise<StoredState>;save(data:StoredState):Promise<void>};
   inspect(config:LocalConfig):Promise<Diagnostics>;
-  execute(file:string,args:string[],timeout?:number):Promise<string>;
-  launch(file:string,args:string[]):EngineProcess;
+  userDataRoot?:string;
+  execute(file:string,args:string[],timeout?:number,options?:ProcessOptions):Promise<string>;
+  launch(file:string,args:string[],options?:ProcessOptions):EngineProcess;
   files?:Pick<FileEngine,'prepare'|'receive'>;
   network?:Pick<NetworkEngine,'run'>;
 }
@@ -261,9 +264,16 @@ export class Controller {
     if(!component)throw new Error('未找到 Moonlight，请在组件诊断中选择已安装的 Moonlight.exe。');
     return component.path;
   }
+  private async moonlightOptions():Promise<ProcessOptions|undefined> {
+    const component=this.diagnostics.components.find(c=>c.id==='moonlight'&&c.installed);
+    if(component?.source!=='bundled')return undefined;
+    if(!this.options.userDataRoot||!this.saved.user?.id)throw new Error('无法为随包 Moonlight 创建账户隔离配置。');
+    return {cwd:await prepareMoonlightProfile(this.options.userDataRoot,this.saved.config.serverUrl,this.saved.user.id)};
+  }
   async listApps(id:string):Promise<string[]> {
     const {device}=await this.approved(id);
-    const output=await this.options.execute(this.moonlight(),moonlightArgs('list',device.address),20_000);
+    const file=this.moonlight(),args=moonlightArgs('list',device.address),options=await this.moonlightOptions();
+    const output=options?await this.options.execute(file,args,20_000,options):await this.options.execute(file,args,20_000);
     return output.split(/\r?\n/).filter(line=>line.trim().length>0);
   }
   private async launch(id:string,kind:'pair'|'stream'):Promise<LocalState> {
@@ -273,6 +283,7 @@ export class Controller {
     const args=moonlightArgs(kind,device.address,this.saved.config.profile);
     if(pin)args.push('--pin',pin);
     const executable=this.moonlight();
+    const processOptions=await this.moonlightOptions();
     const record={serverUrl:this.saved.config.serverUrl,userId:this.saved.user!.id,sessionId:session.id};
     const records=this.saved.consumedSessions??=[];
     if(!records.some(item=>item.serverUrl===record.serverUrl&&item.userId===record.userId&&item.sessionId===record.sessionId))records.push(record);
@@ -286,7 +297,7 @@ export class Controller {
           (device.networkGeneration===null||(item.address===device.address&&item.network===device.network)))) {
         throw new Error('会话批准已失效，请重新申请连接。');
       }
-      child=this.options.launch(executable,args);
+      child=processOptions?this.options.launch(executable,args,processOptions):this.options.launch(executable,args);
     } catch(error) {if(this.activeSessionId===session.id)this.terminate();throw error;}
     this.child=child;this.operation={kind,deviceId:id,...(pin?{pin}:{})};
     child.onExit((code,error)=>{
