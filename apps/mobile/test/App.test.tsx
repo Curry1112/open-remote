@@ -87,6 +87,19 @@ test('owners display server-issued share codes and guests can claim with an ente
   assert.equal(f.calls.find(call => call.method === 'claim')?.args, 'SHARED-CODE'); assert.match(text(ui), /设备-claimed/); await dispose(ui);
 });
 
+test('visible action names remain in their accessible labels for voice control', async () => {
+  const f = fixture({ saved: true }); f.setSessions([session('approved', { status: 'approved' })]); const ui = await render(f);
+  const check = (id: string) => {
+    const button = host(ui, 'Pressable', { testID: id })[0]; assert.ok(button, `Missing button ${id}`);
+    const visible = button.findAll(node => node.type === 'Text').map(node => node.children.join('')).join('');
+    assert.ok(visible.length > 0); assert.ok(button.props.accessibilityLabel.includes(visible), `${id}: ${button.props.accessibilityLabel} must contain ${visible}`);
+  };
+  try {
+    check('request-workstation'); check('share-workstation');
+    await press(ui, 'tab-sessions'); check('copy-approved'); check('end-approved');
+  } finally { await dispose(ui); }
+});
+
 test('owners can approve, reject and end active sessions through the actual handlers', async () => {
   const f = fixture({ saved: true }); f.setSessions([session('approve'), session('reject')]); const ui = await render(f);
   await press(ui, 'tab-sessions'); await press(ui, 'approve-approve'); await press(ui, 'reject-reject'); await press(ui, 'end-approve');

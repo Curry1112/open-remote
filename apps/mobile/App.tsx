@@ -26,17 +26,17 @@ function validAddress(value: string | undefined): value is string {
     return Boolean(new URL(`http://${host}`).hostname);
   } catch { return false; }
 }
-function Action({ id, label, onPress, disabled = false, subtle = false }: { id: string; label: string; onPress(): void | Promise<void>; disabled?: boolean; subtle?: boolean }) {
+function Action({ id, label, text = label, onPress, disabled = false, subtle = false, compact = false }: { id: string; label: string; text?: string; onPress(): void | Promise<void>; disabled?: boolean; subtle?: boolean; compact?: boolean }) {
   return <Pressable testID={id} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled }} disabled={disabled} onPress={onPress}
-    style={({ pressed }) => [styles.button, subtle && styles.subtleButton, disabled && styles.disabled, pressed && !disabled && styles.pressed]}>
-    <Text style={[styles.buttonText, subtle && styles.subtleButtonText]}>{label}</Text>
+    style={({ pressed }) => [styles.button, subtle && styles.subtleButton, compact && styles.compactButton, disabled && styles.disabled, pressed && !disabled && styles.pressed]}>
+    <Text style={[styles.buttonText, subtle && styles.subtleButtonText]}>{text}</Text>
   </Pressable>;
 }
 function Field({ label, value, onChangeText, disabled, secret = false, url = false }: { label: string; value: string; onChangeText(value: string): void; disabled: boolean; secret?: boolean; url?: boolean }) {
   return <View style={styles.field}><Text style={styles.label}>{label}</Text><TextInput accessibilityLabel={label} value={value} onChangeText={onChangeText}
     editable={!disabled} secureTextEntry={secret} autoCapitalize="none" autoCorrect={false} keyboardType={url ? 'url' : 'default'}
     textContentType={secret ? 'password' : url ? 'URL' : 'none'} placeholder={url ? 'https://remote.example.com' : undefined}
-    placeholderTextColor="#72786e" style={styles.input} /></View>;
+    placeholderTextColor="#626f82" style={styles.input} /></View>;
 }
 
 export default function App({ services = defaultServices }: { services?: MobileServices }) {
@@ -178,15 +178,15 @@ export default function App({ services = defaultServices }: { services?: MobileS
   const disabled = Boolean(busy);
   return <SafeAreaProvider><SafeAreaView style={styles.safeArea}><KeyboardAvoidingView style={styles.fill} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
     <ScrollView contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled">
-      <View style={styles.brandRow}><View style={styles.brandMark}><Text style={styles.brandLetter}>O</Text></View><View><Text style={styles.brand}>OPEN / REMOTE</Text><Text style={styles.eyebrow}>随身管理 · MOBILE CONSOLE</Text></View></View>
-      <Text style={styles.title}>{account ? '连接，从容掌握。' : '让远程，近一点。'}</Text>
-      <Text style={styles.intro}>{account ? `${account.user.username} · 管理设备与连接授权` : '登录你的管理服务，查看设备与会话。'}</Text>
-      {account && <Text style={styles.origin} selectable>{account.serverUrl}</Text>}
+      <View style={styles.brandRow}><View style={styles.brandMark}><Text style={styles.brandLetter}>O</Text></View><View style={styles.flex}><Text style={styles.brand}>Open Remote</Text><Text style={styles.eyebrow}>远程设备，随时连接</Text></View>
+        {account && <Action id="refresh" label="刷新列表" text="刷新" onPress={() => run('刷新列表', (client, generation) => load(generation, client))} disabled={disabled} subtle compact />}</View>
+      {account ? <View style={styles.accountRow}><View style={styles.flex}><Text style={styles.accountName}>{account.user.username}</Text><Text style={styles.origin} selectable>{account.serverUrl}</Text></View><Action id="logout" label="退出登录" text="退出" onPress={logout} subtle compact /></View> : <View style={styles.authIntro}>
+        <Text style={styles.title}>连接你的远程设备</Text><Text style={styles.intro}>登录管理服务，设备与连接授权尽在掌握。</Text></View>}
       {error ? <View style={styles.errorBox}><Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.errorText}>{error}</Text></View> : null}
       {notice ? <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text> : null}
-      {busy ? <View style={styles.busyRow}><ActivityIndicator color="#245b43" size="small" /><Text style={styles.meta}>{busy}…</Text></View> : null}
+      {busy ? <View style={styles.busyRow}><ActivityIndicator color="#246be8" size="small" /><Text style={styles.meta}>{busy}…</Text></View> : null}
       {!account ? <View style={styles.authCard}>
-        <Text style={styles.sectionNumber}>01 / 身份验证</Text><Text style={styles.sectionTitle}>{mode === 'login' ? '欢迎回来' : '创建账号'}</Text>
+        <Text style={styles.sectionTitle}>{mode === 'login' ? '登录管理服务' : '创建账号'}</Text>
         <Field label="服务地址" value={serverUrl} onChangeText={setServerUrl} disabled={disabled} url />
         <Field label="用户名" value={username} onChangeText={setUsername} disabled={disabled} />
         <Field label="密码" value={secret} onChangeText={setSecret} disabled={disabled} secret />
@@ -196,22 +196,21 @@ export default function App({ services = defaultServices }: { services?: MobileS
         {error && <><Action id="restore" label="重试恢复登录" onPress={restore} disabled={disabled} subtle /><Action id="clear-login" label="清除本机登录" onPress={logout} disabled={disabled} subtle /></>}
         <Text style={styles.footnote}>登录凭据仅保存在系统安全存储。串流由手机上的 Moonlight 完成。</Text>
       </View> : <>
-        <View style={styles.toolbar}><View style={styles.flex}><Action id="refresh" label="刷新列表" onPress={() => run('刷新列表', (client, generation) => load(generation, client))} disabled={disabled} subtle /></View><View style={styles.flex}><Action id="logout" label="退出登录" onPress={logout} subtle /></View></View>
         <View style={styles.tabs}>{(['devices', 'sessions'] as const).map(value => <Pressable key={value} testID={`tab-${value}`} accessibilityRole="tab" accessibilityState={{ selected: tab === value, disabled }} accessibilityLabel={value === 'devices' ? '设备' : '会话'} disabled={disabled} onPress={() => { setShare(null); setTab(value); }} style={[styles.tab, tab === value && styles.activeTab]}>
           <Text style={[styles.tabText, tab === value && styles.activeTabText]}>{value === 'devices' ? '设备' : '会话'} <Text style={styles.count}>{value === 'devices' ? devices.length : sessions.length}</Text></Text>
         </Pressable>)}</View>
         {tab === 'devices' ? <>
-          <View style={styles.sectionHeading}><Text style={styles.sectionNumber}>01 / 设备空间</Text><Text style={styles.meta}>{devices.length} 台已授权</Text></View>
+          <View style={styles.sectionHeading}><Text style={styles.sectionNumber}>我的设备</Text><Text style={styles.meta}>{devices.length} 台已授权</Text></View>
           {!devices.length && <View style={styles.empty}><Text style={styles.emptyTitle}>还没有设备</Text><Text style={styles.meta}>在桌面端添加主机，或输入所有者给你的分享码。</Text></View>}
           {devices.map(device => <View key={device.id} style={styles.card}>
-            <View style={styles.cardHeading}><View style={styles.flex}><Text style={styles.cardTitle}>{device.name}</Text><Text style={styles.meta}>{device.platform || '平台未知'} · {device.ownerId === account.user.id ? '我的设备' : '已授权'}</Text></View>
-              <View style={[styles.status, device.online === true && styles.online]}><Text style={[styles.statusText, device.online === true && styles.onlineText]}>{device.online === true ? '在线' : device.online === false ? '离线' : '状态未知'}</Text></View></View>
-            <Text style={styles.dataLabel}>当前地址 · {networkName(device.network)}</Text><Text style={styles.address} selectable>{device.address || '地址未知'}</Text>
-            <View style={styles.actions}><View style={styles.flex}><Action id={`request-${device.id}`} label={`申请连接 ${device.name}`} onPress={() => run('申请连接', async (client, generation) => {
+            <View style={styles.cardHeading}><View accessible={false} importantForAccessibility="no-hide-descendants" style={[styles.deviceIcon, device.online !== true && styles.deviceIconOffline]}><View style={[styles.monitorScreen, device.online !== true && styles.monitorScreenOffline]} /><View style={[styles.monitorStand, device.online !== true && styles.monitorStandOffline]} /></View><View style={styles.flex}><Text style={styles.cardTitle}>{device.name}</Text><Text style={styles.meta}>{device.platform || '平台未知'} · {device.ownerId === account.user.id ? '我的设备' : '已授权'}</Text></View>
+              <View style={[styles.status, device.online === true && styles.online]}><View style={[styles.statusDot, device.online === true && styles.onlineDot]} /><Text style={[styles.statusText, device.online === true && styles.onlineText]}>{device.online === true ? '在线' : device.online === false ? '离线' : '状态未知'}</Text></View></View>
+            <View style={styles.addressBox}><Text style={styles.dataLabel}>当前地址 · {networkName(device.network)}</Text><Text style={styles.address} selectable>{device.address || '地址未知'}</Text></View>
+            <View style={styles.actions}><View style={styles.flex}><Action id={`request-${device.id}`} label={`申请连接 ${device.name}`} text="申请连接" onPress={() => run('申请连接', async (client, generation) => {
               if (device.online !== true) return;
               const value = await client.request(device.id); if (current(generation)) { updateSession(value); setShare(null); setTab('sessions'); setNotice('连接申请已提交。'); }
             })} disabled={disabled || device.online !== true} /></View>
-              {device.ownerId === account.user.id && <View style={styles.flex}><Action id={`share-${device.id}`} label={`分享 ${device.name}`} onPress={() => run('生成分享码', async (client, generation) => {
+              {device.ownerId === account.user.id && <View style={styles.flex}><Action id={`share-${device.id}`} label={`分享设备 ${device.name}`} text="分享设备" onPress={() => run('生成分享码', async (client, generation) => {
                 const value = await client.share(device.id); if (current(generation)) setShare({ deviceId: device.id, ...value });
               })} disabled={disabled} subtle /></View>}</View>
             {share?.deviceId === device.id && <View style={styles.shareBox}><Text style={styles.dataLabel}>短期分享码</Text><Text style={styles.shareCode} selectable>{share.code}</Text><Text style={styles.meta}>有效至 {new Date(share.expiresAt).toLocaleString('zh-CN')}</Text></View>}
@@ -221,24 +220,24 @@ export default function App({ services = defaultServices }: { services?: MobileS
               await client.claim(claimCode.trim()); if (!current(generation)) return; await load(generation, client); if (current(generation)) { setClaimCode(''); setNotice('设备已认领。'); }
             })} /></View>
         </> : <>
-          <View style={styles.sectionHeading}><Text style={styles.sectionNumber}>02 / 连接会话</Text><Text style={styles.meta}>授权状态与绑定地址</Text></View>
+          <View style={styles.sectionHeading}><Text style={styles.sectionNumber}>连接会话</Text><Text style={styles.meta}>授权状态与绑定地址</Text></View>
           {!sessions.length && <View style={styles.empty}><Text style={styles.emptyTitle}>暂时没有会话</Text><Text style={styles.meta}>从设备页申请连接，或等待其他用户发来申请。</Text></View>}
           {sessions.map(session => {
             const owned = devices.some(device => device.id === session.deviceId && device.ownerId === account.user.id);
             const active = session.status === 'pending' || session.status === 'approved';
             const copyable = session.status === 'approved' && validAddress(session.address);
-            return <View key={session.id} style={styles.card}><View style={styles.cardHeading}><Text style={[styles.cardTitle, styles.flex]}>{session.deviceName}</Text><View style={[styles.status, session.status === 'approved' && styles.online]}><Text style={styles.statusText}>{statuses[session.status]}</Text></View></View>
-              <Text style={styles.meta}>申请人 · {session.requesterName}</Text><Text style={styles.dataLabel}>会话绑定地址 · {networkName(session.network)}</Text><Text style={styles.address} selectable>{validAddress(session.address) ? session.address : '地址未知'}</Text>
-              {owned && session.status === 'pending' && <View style={styles.actions}><View style={styles.flex}><Action id={`approve-${session.id}`} label={`批准 ${session.requesterName} 的申请`} disabled={disabled} onPress={() => run('批准申请', async (client, generation) => {
+            return <View key={session.id} style={styles.card}><View style={styles.cardHeading}><Text style={[styles.cardTitle, styles.flex]}>{session.deviceName}</Text><View style={[styles.status, session.status === 'approved' && styles.online, session.status === 'pending' && styles.pending]}><Text style={[styles.statusText, session.status === 'approved' && styles.onlineText, session.status === 'pending' && styles.pendingText]}>{statuses[session.status]}</Text></View></View>
+              <Text style={styles.meta}>申请人 · {session.requesterName}</Text><View style={styles.addressBox}><Text style={styles.dataLabel}>会话绑定地址 · {networkName(session.network)}</Text><Text style={styles.address} selectable>{validAddress(session.address) ? session.address : '地址未知'}</Text></View>
+              {owned && session.status === 'pending' && <View style={styles.actions}><View style={styles.flex}><Action id={`approve-${session.id}`} label={`批准 ${session.requesterName} 的申请`} text="批准" disabled={disabled} onPress={() => run('批准申请', async (client, generation) => {
                 const value = await client.decide(session.id, true); if (current(generation)) updateSession(value);
-              })} /></View><View style={styles.flex}><Action id={`reject-${session.id}`} label={`拒绝 ${session.requesterName} 的申请`} disabled={disabled} subtle onPress={() => run('拒绝申请', async (client, generation) => {
+              })} /></View><View style={styles.flex}><Action id={`reject-${session.id}`} label={`拒绝 ${session.requesterName} 的申请`} text="拒绝" disabled={disabled} subtle onPress={() => run('拒绝申请', async (client, generation) => {
                 const value = await client.decide(session.id, false); if (current(generation)) updateSession(value);
               })} /></View></View>}
-              {copyable && <Action id={`copy-${session.id}`} label={`复制 ${session.deviceName} 的会话地址`} disabled={disabled} onPress={() => run('复制地址', async (_client, generation) => {
+              {copyable && <Action id={`copy-${session.id}`} label={`复制地址 ${session.deviceName} 的会话地址`} text="复制地址" disabled={disabled} onPress={() => run('复制地址', async (_client, generation) => {
                 if (session.status !== 'approved' || !validAddress(session.address)) return;
                 await services.copyAddress(session.address); if (current(generation)) setNotice('已复制会话绑定地址。');
               })} />}
-              {active && (owned || session.requesterId === account.user.id) && <Action id={`end-${session.id}`} label={`结束 ${session.deviceName} 的会话`} disabled={disabled} subtle onPress={() => run('结束会话', async (client, generation) => {
+              {active && (owned || session.requesterId === account.user.id) && <Action id={`end-${session.id}`} label={`结束会话 ${session.deviceName}`} text="结束会话" disabled={disabled} subtle onPress={() => run('结束会话', async (client, generation) => {
                 const value = await client.end(session.id); if (current(generation)) updateSession(value);
               })} />}
             </View>;
@@ -252,39 +251,45 @@ export default function App({ services = defaultServices }: { services?: MobileS
 }
 
 const styles = StyleSheet.create({
-  safeArea: { flex: 1, backgroundColor: '#f5f3eb' }, fill: { flex: 1 }, flex: { flex: 1 },
-  page: { width: '100%', maxWidth: 680, alignSelf: 'center', padding: 24, paddingTop: 28, paddingBottom: 32 },
-  brandRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 30 },
-  brandMark: { width: 42, height: 42, borderRadius: 12, backgroundColor: '#203e31', alignItems: 'center', justifyContent: 'center' },
-  brandLetter: { fontSize: 27, fontWeight: '800', color: '#f5f3eb' }, brand: { color: '#23352c', fontWeight: '800', fontSize: 15, letterSpacing: 2 },
-  eyebrow: { color: '#626b61', fontSize: 10, letterSpacing: 1.3, marginTop: 4 },
-  title: { fontSize: 31, lineHeight: 42, fontWeight: '700', color: '#1e3026', letterSpacing: -0.7 },
-  intro: { color: '#5d685e', fontSize: 14, lineHeight: 23, marginTop: 8, marginBottom: 8 }, origin: { color: '#5d685e', fontSize: 12, lineHeight: 20 },
-  authCard: { marginTop: 26, borderTopWidth: 2, borderColor: '#243e30', paddingTop: 24 },
-  sectionNumber: { color: '#47604c', fontSize: 11, fontWeight: '700', letterSpacing: 1.5 },
-  sectionTitle: { color: '#233b2c', fontSize: 21, fontWeight: '600', lineHeight: 30, marginBottom: 8, marginTop: 8 },
-  field: { marginTop: 17, marginBottom: 4 }, label: { color: '#33473a', fontSize: 13, fontWeight: '600', marginBottom: 8 },
-  input: { minHeight: 50, paddingHorizontal: 14, paddingVertical: 12, borderWidth: 1, borderColor: '#c8cfc0', borderRadius: 10, backgroundColor: '#fffef8', color: '#20372a', fontSize: 16 },
-  button: { minHeight: 48, paddingHorizontal: 14, paddingVertical: 12, backgroundColor: '#245b43', borderRadius: 10, justifyContent: 'center', alignItems: 'center', marginTop: 10 },
-  buttonText: { color: '#fffdf5', fontSize: 14, fontWeight: '600', textAlign: 'center', lineHeight: 21 },
-  subtleButton: { backgroundColor: '#e9ede2', borderWidth: 1, borderColor: '#d4dccd' }, subtleButtonText: { color: '#2e503a' }, disabled: { opacity: 0.44 }, pressed: { opacity: 0.75 },
-  footnote: { fontSize: 12, lineHeight: 21, color: '#667160', marginTop: 16 },
-  toolbar: { flexDirection: 'row', gap: 12, marginTop: 16, marginBottom: 24 },
-  tabs: { flexDirection: 'row', borderBottomWidth: 1, borderColor: '#cbd4c3', marginBottom: 24 },
-  tab: { minHeight: 50, flex: 1, alignItems: 'center', justifyContent: 'center', borderBottomWidth: 3, borderColor: 'transparent' }, activeTab: { borderColor: '#28553c' },
-  tabText: { color: '#687263', fontSize: 17, fontWeight: '600' }, activeTabText: { color: '#21462f' }, count: { fontSize: 12 },
-  sectionHeading: { flexDirection: 'row', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginBottom: 16, alignItems: 'center' },
-  card: { padding: 18, borderWidth: 1, borderColor: '#d5dbcd', backgroundColor: '#fffef9', borderRadius: 16, marginBottom: 14 },
-  cardHeading: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, marginBottom: 6 }, cardTitle: { color: '#23392c', fontSize: 20, lineHeight: 28, fontWeight: '600', marginBottom: 4 },
-  meta: { color: '#65715f', fontSize: 12, lineHeight: 20 }, dataLabel: { color: '#677261', fontSize: 11, marginTop: 16, marginBottom: 6, letterSpacing: 0.5 },
-  address: { color: '#263c2d', fontSize: 18, fontWeight: '500', lineHeight: 26, marginBottom: 6 },
-  status: { backgroundColor: '#edf0e7', borderRadius: 7, paddingVertical: 5, paddingHorizontal: 9 }, statusText: { color: '#51634b', fontSize: 11, fontWeight: '600' },
-  online: { backgroundColor: '#e0eddf' }, onlineText: { color: '#2d6137' }, actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 4 },
-  shareBox: { marginTop: 16, borderTopWidth: 1, borderColor: '#dce2d4', paddingTop: 2 }, shareCode: { color: '#245b43', fontSize: 25, fontWeight: '700', letterSpacing: 2, marginBottom: 8 },
-  claimCard: { marginTop: 18, paddingTop: 14, borderTopWidth: 1, borderColor: '#cbd4c3' },
-  empty: { padding: 24, borderWidth: 1, borderStyle: 'dashed', borderColor: '#bfcbb5', borderRadius: 12, marginBottom: 8 }, emptyTitle: { color: '#344b37', fontSize: 18, fontWeight: '600', marginBottom: 8 },
-  guide: { marginTop: 16, borderTopWidth: 1, borderColor: '#cbd4c3', paddingTop: 12 }, guideText: { color: '#4c604c', fontSize: 13, lineHeight: 23, marginTop: 10 },
-  errorBox: { backgroundColor: '#f7e8de', borderLeftWidth: 3, borderColor: '#a5442f', borderRadius: 6, padding: 12, marginTop: 16 }, errorText: { color: '#833b29', fontSize: 13, lineHeight: 21 },
-  notice: { color: '#28593d', backgroundColor: '#e5eddd', padding: 12, borderRadius: 8, fontSize: 13, lineHeight: 21, marginTop: 16 },
-  busyRow: { flexDirection: 'row', gap: 9, alignItems: 'center', marginTop: 16 }, footer: { textAlign: 'center', color: '#71806b', fontSize: 10, letterSpacing: 1.2, marginTop: 36, lineHeight: 18 },
+  safeArea: { flex: 1, backgroundColor: '#f4f6f9' }, fill: { flex: 1 }, flex: { flex: 1, minWidth: 0 },
+  page: { width: '100%', maxWidth: 680, alignSelf: 'center', padding: 16, paddingTop: 20, paddingBottom: 28 },
+  brandRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  brandMark: { width: 38, height: 38, borderRadius: 11, backgroundColor: '#246be8', alignItems: 'center', justifyContent: 'center' },
+  brandLetter: { fontSize: 25, fontWeight: '800', color: '#ffffff' }, brand: { color: '#202632', fontWeight: '700', fontSize: 18 },
+  eyebrow: { color: '#626f82', fontSize: 11, lineHeight: 16, marginTop: 2 },
+  accountRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 14 }, accountName: { color: '#202632', fontSize: 14, fontWeight: '600', lineHeight: 22 },
+  origin: { color: '#626f82', fontSize: 11, lineHeight: 18 }, authIntro: { marginTop: 32, marginBottom: 24 },
+  title: { fontSize: 26, lineHeight: 36, fontWeight: '700', color: '#202632' },
+  intro: { color: '#626f82', fontSize: 13, lineHeight: 22, marginTop: 8 },
+  authCard: { backgroundColor: '#ffffff', borderRadius: 18, padding: 20, borderWidth: 1, borderColor: '#e4e9f0' },
+  sectionNumber: { color: '#202632', fontSize: 16, fontWeight: '600', lineHeight: 24 },
+  sectionTitle: { color: '#202632', fontSize: 18, fontWeight: '600', lineHeight: 26, marginBottom: 4 },
+  field: { marginTop: 18, marginBottom: 4 }, label: { color: '#4c586b', fontSize: 13, fontWeight: '500', marginBottom: 8 },
+  input: { minHeight: 48, paddingHorizontal: 13, paddingVertical: 12, borderWidth: 1, borderColor: '#e4e9f0', borderRadius: 9, backgroundColor: '#f8fafc', color: '#202632', fontSize: 15 },
+  button: { minHeight: 44, paddingHorizontal: 14, paddingVertical: 11, backgroundColor: '#246be8', borderRadius: 9, justifyContent: 'center', alignItems: 'center', marginTop: 10 },
+  buttonText: { color: '#ffffff', fontSize: 14, fontWeight: '600', textAlign: 'center', lineHeight: 20 },
+  subtleButton: { backgroundColor: '#f4f7fc', borderWidth: 1, borderColor: '#e4e9f0' }, subtleButtonText: { color: '#4d607b' },
+  compactButton: { minHeight: 44, marginTop: 0, paddingHorizontal: 12, paddingVertical: 8 }, disabled: { opacity: 0.42 }, pressed: { opacity: 0.75 },
+  footnote: { fontSize: 11, lineHeight: 19, color: '#626f82', marginTop: 16 },
+  tabs: { flexDirection: 'row', backgroundColor: '#e8edf4', padding: 4, borderRadius: 11, marginBottom: 22 },
+  tab: { minHeight: 40, flex: 1, borderRadius: 8, alignItems: 'center', justifyContent: 'center' }, activeTab: { backgroundColor: '#ffffff' },
+  tabText: { color: '#626f82', fontSize: 14, fontWeight: '600' }, activeTabText: { color: '#246be8' }, count: { fontSize: 11, fontWeight: '500' },
+  sectionHeading: { flexDirection: 'row', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginBottom: 12, alignItems: 'center' },
+  card: { padding: 16, borderWidth: 1, borderColor: '#e4e9f0', backgroundColor: '#ffffff', borderRadius: 15, marginBottom: 12 },
+  cardHeading: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 4 }, cardTitle: { color: '#202632', fontSize: 16, lineHeight: 23, fontWeight: '600', marginBottom: 3 },
+  deviceIcon: { width: 42, height: 42, borderRadius: 11, backgroundColor: '#edf4ff', alignItems: 'center', justifyContent: 'center' }, deviceIconOffline: { backgroundColor: '#f0f2f6' },
+  monitorScreen: { width: 25, height: 17, borderWidth: 2, borderColor: '#337dff', borderRadius: 3 }, monitorStand: { width: 14, height: 3, backgroundColor: '#337dff', borderRadius: 2, marginTop: 3 },
+  monitorScreenOffline: { borderColor: '#a8b2c1' }, monitorStandOffline: { backgroundColor: '#a8b2c1' },
+  meta: { color: '#626f82', fontSize: 12, lineHeight: 19 }, addressBox: { backgroundColor: '#f7f9fc', borderRadius: 9, paddingHorizontal: 12, paddingVertical: 10, marginTop: 12, marginBottom: 2 },
+  dataLabel: { color: '#626f82', fontSize: 11, lineHeight: 18, marginBottom: 3 }, address: { color: '#35435a', fontSize: 16, fontWeight: '500', lineHeight: 23 },
+  status: { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: '#f0f2f6', borderRadius: 6, paddingVertical: 4, paddingHorizontal: 7 }, statusText: { color: '#626f82', fontSize: 10, fontWeight: '500', lineHeight: 16 },
+  statusDot: { width: 5, height: 5, borderRadius: 3, backgroundColor: '#98a3b3' }, online: { backgroundColor: '#eaf7f0' }, onlineText: { color: '#238255' }, onlineDot: { backgroundColor: '#2fa66c' },
+  pending: { backgroundColor: '#fff5df' }, pendingText: { color: '#996a14' }, actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  shareBox: { marginTop: 16, borderTopWidth: 1, borderColor: '#e4e9f0', paddingTop: 12 }, shareCode: { color: '#246be8', fontSize: 25, fontWeight: '700', letterSpacing: 2, marginBottom: 8 },
+  claimCard: { marginTop: 8, padding: 18, backgroundColor: '#ffffff', borderWidth: 1, borderColor: '#e4e9f0', borderRadius: 15 },
+  empty: { padding: 24, backgroundColor: '#ffffff', borderWidth: 1, borderStyle: 'dashed', borderColor: '#d6deea', borderRadius: 14, marginBottom: 12 }, emptyTitle: { color: '#35435a', fontSize: 17, fontWeight: '600', marginBottom: 8 },
+  guide: { marginTop: 8, padding: 18, backgroundColor: '#ffffff', borderWidth: 1, borderColor: '#e4e9f0', borderRadius: 15 }, guideText: { color: '#617087', fontSize: 12, lineHeight: 22, marginTop: 10 },
+  errorBox: { backgroundColor: '#fff0ef', borderLeftWidth: 3, borderColor: '#d9574d', borderRadius: 8, padding: 12, marginBottom: 14 }, errorText: { color: '#a13a33', fontSize: 13, lineHeight: 21 },
+  notice: { color: '#23649b', backgroundColor: '#e8f2ff', padding: 12, borderRadius: 8, fontSize: 13, lineHeight: 21, marginBottom: 14 },
+  busyRow: { flexDirection: 'row', gap: 9, alignItems: 'center', marginBottom: 14 }, footer: { textAlign: 'center', color: '#626f82', fontSize: 10, marginTop: 28, lineHeight: 18 },
 });
