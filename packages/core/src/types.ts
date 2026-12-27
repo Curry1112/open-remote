@@ -77,6 +77,7 @@ export interface DesktopApi {
   remove(deviceId: string): Promise<LocalState>;
   request(deviceId: string): Promise<LocalState>;
   decide(sessionId: string, approve: boolean): Promise<LocalState>;
+  end(sessionId: string): Promise<LocalState>;
   pair(deviceId: string): Promise<LocalState>;
   listApps(deviceId: string): Promise<string[]>;
   stream(deviceId: string): Promise<LocalState>;

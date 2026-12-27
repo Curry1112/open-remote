@@ -284,6 +284,11 @@ try {
       dialog.showOpenDialog=saved.open;dialog.showMessageBox=saved.message;delete (globalThis as any).__fileSmoke;
     });
   }
+  const inbound=page.getByRole('region',{name:'本机已批准的会话'});
+  await inbound.getByRole('button',{name:'结束会话 · smoke-guest',exact:true}).click();
+  await expect(inbound).toHaveCount(0);
+  assert.equal(await page.evaluate(async id=>(await window.openRemote.state()).sessions.find(s=>s.id===id)?.status,session.id),'ended');
+  await expect(page.getByRole('button',{name:'分享设备',exact:true})).toBeEnabled();
   const encrypted=await readFile(join(userData,'state.bin'));
   assert.equal(encrypted.includes(Buffer.from(password)),false);
   assert.equal(encrypted.includes(Buffer.from('smoke-host')),false);
@@ -303,6 +308,10 @@ try {
   await page.getByRole('button',{name:'添加设备',exact:true}).click();
   const remoteCard=page.locator('.device-card').filter({has:page.getByRole('heading',{name:'Smoke Stream Target',exact:true})});
   await remoteCard.getByRole('button',{name:'申请连接',exact:true}).click();
+  await remoteCard.getByRole('button',{name:'取消申请',exact:true}).click();
+  await expect(remoteCard.getByText('连接已结束',{exact:true})).toBeVisible();
+  await remoteCard.getByRole('button',{name:'申请连接',exact:true}).click();
+  await expect(remoteCard.getByRole('button',{name:'取消申请',exact:true})).toBeEnabled();
   const {requests}=await request(`/devices/${remote.id}/heartbeat`,'POST',{},deviceToken);
   assert.equal(requests.length,1);
   await request(`/sessions/${requests[0].id}/decision`,'POST',{approve:true},deviceToken);
@@ -351,6 +360,10 @@ try {
     await expect(remoteCard.getByText(virtualNote,{exact:true})).toHaveCount(0);
     await expect(app).toHaveCount(0);
     checks.push('missing, whitespace-different and empty app lists have distinct factual guidance; a failed reload clears the old capability');
+    await remoteCard.getByRole('button',{name:'结束会话',exact:true}).click();
+    await expect(remoteCard.getByRole('button',{name:'申请连接',exact:true})).toBeEnabled();
+    await expect(list).toHaveCount(0);
+    checks.push('host and requester end individual sessions and cancel pending requests over desktop IPC');
   } finally {
     await application.evaluate(({dialog,ipcMain})=>{
       dialog.showOpenDialog=(globalThis as any).__appSmoke.open;
@@ -360,7 +373,6 @@ try {
     await request(`/devices/${remote.id}`,'DELETE',{},guest.token);
   }
   await expect(remoteCard).toHaveCount(0,{timeout:15_000});
-  await page.getByRole('button',{name:'关闭错误提示',exact:true}).click();
   await page.screenshot({path:join(output,'devices.png'),fullPage:true});
   await page.getByRole('button',{name:'设置',exact:true}).click();
   await page.screenshot({path:join(output,'settings.png'),fullPage:true});

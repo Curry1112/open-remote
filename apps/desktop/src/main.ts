@@ -130,6 +130,7 @@ async function start() {
   handle('share',value=>controller.share(id(value)));handle('claim',code=>controller.claim(code));
   handle('revoke',value=>controller.revoke(id(value)));handle('remove',value=>controller.remove(id(value)));
   handle('request',value=>controller.request(id(value)));handle('decide',(value,approve)=>controller.decide(id(value),approve));
+  handle('end',value=>controller.end(id(value)));
   handle('pair',value=>controller.pair(id(value)));handle('listApps',value=>controller.listApps(id(value)));
   handle('stream',value=>controller.stream(id(value)));handle('stop',()=>controller.stop());
   handle('sendClipboard',async(value)=>{

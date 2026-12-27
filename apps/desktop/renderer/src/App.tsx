@@ -80,7 +80,7 @@ export default function App() {
   const [clipboardTarget, setClipboardTarget] = useState('');
   const [fileTarget, setFileTarget] = useState('');
   const [share, setShare] = useState<{ deviceId: string; code: string; expiresAt: string } | null>(null);
-  const [appLists, setAppLists] = useState<Record<string, string[] | undefined>>({});
+  const [appLists, setAppLists] = useState<Record<string, { sessionId: string; apps: string[] } | undefined>>({});
   const [events, setEvents] = useState<AuditEvent[]>([]);
   const [auditLoaded, setAuditLoaded] = useState(false);
   const refreshing = useRef(false);
@@ -197,7 +197,8 @@ export default function App() {
   const blocked = Boolean(busy) || !api;
   const serverReady = Boolean(state?.user && state.connected);
   const currentPage = pages.find(item => item.id === page)!;
-  const pending = state?.incoming.filter(session => session.status === 'pending') ?? [];
+  const pending = state?.sessions.filter(session => session.deviceId === state.deviceId && session.status === 'pending') ?? [];
+  const inbound = state?.sessions.filter(session => session.deviceId === state.deviceId && session.status === 'approved') ?? [];
   const configChanged = Boolean(draft && state && JSON.stringify(draft) !== JSON.stringify(state.config));
   const currentDevice = state?.devices.find(device => device.id === state.deviceId);
   const missingMoonlight = state?.diagnostics.components.find(component => component.id === 'moonlight')?.installed === false;
@@ -215,6 +216,10 @@ export default function App() {
     });
   }
 
+  function endSession(id: string, cancelling = false) {
+    void mutate(cancelling ? '取消申请' : '结束会话', () => api.end(id), cancelling ? '连接申请已取消。' : '会话已结束，设备共享保持不变。');
+  }
+
   function renderDevice(device: Device) {
     if (!state) return null;
     const mine = device.ownerId === state.user?.id;
@@ -224,24 +229,29 @@ export default function App() {
     const waiting = session?.status === 'pending';
     const streaming = state.operation?.deviceId === device.id && state.operation.kind === 'stream';
     const pairing = state.operation?.deviceId === device.id && state.operation.kind === 'pair';
-    const apps = appLists[device.id];
+    const list = appLists[device.id];
+    const apps = list && list.sessionId === session?.id ? list.apps : undefined;
     return <article className={`device-card${device.online ? '' : ' is-offline'}`} key={device.id}>
       <div className="device-top"><span className="device-symbol"><Icon path="M3 4h18v12H3zM8 21h8M12 16v5" size={25} /></span><span className={`badge ${device.online ? 'good' : 'muted'}`}><i />{device.online ? '在线' : '离线'}</span></div>
       <div className="eyebrow">{here ? '当前设备' : mine ? '我的设备' : '已共享给我'} · {device.platform}</div>
       <h3>{device.name}</h3>
       <div className="device-address mono">{device.address || '未设置连接地址'}</div>
       <dl className="device-details"><div><dt>网络</dt><dd>{networkNames[device.network]}</dd></div><div><dt>最近在线</dt><dd>{formatDate(device.lastSeen)}</dd></div></dl>
-      {session && !here && <div className={`session-state ${approved ? 'approved' : ''}`}><span className="status-dot" />{sessionNames[session.status]}{pairing ? ' · 正在配对' : streaming ? ' · 串流中' : ''}</div>}
+      {session && !here && <div className={`session-state ${approved ? 'approved' : ''}`}>
+        <span className="status-dot" />{sessionNames[session.status]}{pairing ? ' · 正在配对' : streaming ? ' · 串流中' : ''}
+        {approved && !streaming && !pairing && <button className="text-button danger" disabled={blocked || !serverReady} onClick={() => endSession(session.id)}>结束会话</button>}
+      </div>}
       <div className="device-actions">
         {streaming || pairing ? <button className="button primary" disabled={blocked} onClick={() => void mutate(pairing ? '取消配对' : '断开串流', () => api.stop(), pairing ? '配对进程已停止。' : '串流进程已停止。')}>{pairing ? '取消配对' : '断开串流'}</button>
           : approved && !here ? <><button className="button" disabled={blocked || !serverReady || !device.online || missingMoonlight || Boolean(state.operation)} onClick={() => void mutate('配对主机', () => api.pair(device.id))}>配对主机</button><button className="button primary" disabled={blocked || !serverReady || !device.online || missingMoonlight || Boolean(state.operation) || configChanged} onClick={() => void mutate('开始串流', () => api.stream(device.id))}>开始串流</button></>
-            : !here ? <button className="button primary" disabled={blocked || !serverReady || !device.online || waiting} onClick={() => void mutate('申请连接', () => api.request(device.id))}>{waiting ? '等待主机批准' : '申请连接'}</button> : <span className="local-device-note">本机提供远程访问</span>}
+            : waiting && !here ? <button className="button" disabled={blocked || !serverReady} onClick={() => endSession(session.id, true)}>取消申请</button>
+            : !here ? <button className="button primary" disabled={blocked || !serverReady || !device.online} onClick={() => void mutate('申请连接', () => api.request(device.id))}>申请连接</button> : <span className="local-device-note">本机提供远程访问</span>}
       </div>
       {approved && !here && <div className="app-picker">
         <button className="text-button" disabled={blocked || missingMoonlight} onClick={() => void execute('读取应用列表', async () => {
           setAppLists(previous => ({ ...previous, [device.id]: undefined }));
           const result = await api.listApps(device.id);
-          setAppLists(previous => ({ ...previous, [device.id]: result }));
+          setAppLists(previous => ({ ...previous, [device.id]: { sessionId: session.id, apps: result } }));
         })}>读取主机应用列表</button>
         {apps && <>
           {apps.length > 0 && <><label htmlFor={`app-${device.id}`}>主机应用</label><select id={`app-${device.id}`} value={draft?.profile.app ?? ''} disabled={blocked} onChange={event => changeProfile('app', event.target.value)}><option value="">选择应用</option>{apps.map(app => <option key={app} value={app}>{app}</option>)}</select><button className="text-button" disabled={blocked || !configChanged} onClick={() => draft && void execute('保存应用', async () => { const validation = validateConfig(draft); if (validation) { setError(validation); return; } const next = await api.saveConfig(draft); receive(next); setDraft(next.config); setNotice('应用选择已保存。'); })}>保存应用选择</button></>}
@@ -278,6 +288,13 @@ export default function App() {
             {!state.user && <section className="panel auth-panel"><div className="auth-intro"><span className="eyebrow">加入你的工作空间</span><h2>{authMode === 'login' ? '登录控制服务' : '创建访问账号'}</h2><p>账号用于管理设备和连接批准。<br />串流由本机原生组件运行。</p><button className="text-button" onClick={() => navigate('settings')}>配置控制服务地址 →</button></div><form className="auth-form" onSubmit={authenticate}><div className="segmented" aria-label="账号操作"><button type="button" className={authMode === 'login' ? 'active' : ''} onClick={() => setAuthMode('login')}>登录</button><button type="button" className={authMode === 'register' ? 'active' : ''} onClick={() => setAuthMode('register')}>注册</button></div><label htmlFor="username">用户名</label><input id="username" autoComplete="username" autoCapitalize="none" spellCheck={false} required minLength={3} maxLength={32} pattern="[a-z0-9._-]{3,32}" value={username} onChange={event => setUsername(event.target.value)} placeholder="3–32 位小写字母、数字或 . _ -" /><label htmlFor="password">密码</label><input id="password" type="password" autoComplete={authMode === 'login' ? 'current-password' : 'new-password'} required minLength={12} maxLength={128} value={password} onChange={event => setPassword(event.target.value)} placeholder="12–128 位" />{authMode === 'register' && <><label htmlFor="invite-code">邀请码</label><input id="invite-code" required value={inviteCode} onChange={event => setInviteCode(event.target.value)} autoComplete="off" /></>}<button className="button primary" disabled={blocked} type="submit">{authMode === 'login' ? '登录账号' : '使用邀请码注册'}</button></form></section>}
             {pending.length > 0 && <section className="panel approvals"><div className="section-heading"><h2>入站连接申请 <span className="count">{pending.length}</span></h2><span className="eyebrow">需要你的批准</span></div>{pending.map(session => <div className="approval-row" key={session.id}><span className="approval-symbol"><Icon path="m9 5 7 7-7 7M3 12h13M19 4h3v16h-3" /></span><div className="grow"><strong>{session.requesterName}</strong><p>申请访问 {session.deviceName} · {formatDate(session.createdAt)}</p></div><button className="button" disabled={blocked || !serverReady} onClick={() => void mutate('拒绝连接', () => api.decide(session.id, false))}>拒绝</button><button className="button primary" disabled={blocked || !serverReady} onClick={() => void mutate('批准连接', () => api.decide(session.id, true))}>批准</button></div>)}</section>}
             <div className="utility-grid"><section className="panel"><h2>{currentDevice ? '本机已登记' : '将本机作为远程主机'}</h2><p>{currentDevice ? `${currentDevice.name} · ${networkNames[currentDevice.network]}` : state.config.networkMode === 'owned' ? state.networkState.status === 'ready' ? '实际地址已就绪，正在完成本机登记。' : '先在设置中加入专用网络，取得实际地址后自动登记本机。' : '先在设置里填写本机的组网地址，再登记到控制服务。'}</p><div className="inline-actions">{state.config.networkMode === 'owned' ? <button className="button" disabled={blocked} onClick={() => navigate('settings')}>管理专用网络</button> : <button className="button" disabled={blocked || !serverReady || Boolean(state.deviceId)} onClick={() => void mutate('登记本机', () => api.enroll(), '本机已登记。')}>{state.deviceId ? '本机已登记' : '登记本机'}</button>}<button className="text-button" disabled={blocked} onClick={() => void execute('打开主机设置', () => api.openHostSettings())}>打开主机设置 ↗</button></div></section><section className="panel"><h2>通过分享码添加设备</h2><p>分享码只建立设备授权，每次连接仍按审批状态进行。</p><form className="claim-form" onSubmit={event => { event.preventDefault(); if (claimCode.trim()) void execute('添加共享设备', async () => { receive(await api.claim(claimCode.trim())); setClaimCode(''); }); }}><label className="sr-only" htmlFor="claim-code">设备分享码</label><input id="claim-code" value={claimCode} onChange={event => setClaimCode(event.target.value)} placeholder="输入设备分享码" autoComplete="off" required /><button className="button" disabled={blocked || !serverReady || !claimCode.trim()}>添加设备</button></form></section></div>
+            {inbound.length > 0 && <section className="panel approvals" aria-label="本机已批准的会话">
+              <div className="section-heading"><h2>本机已批准的会话 <span className="count">{inbound.length}</span></h2></div>
+              {inbound.map(session => <div className="approval-row" key={session.id}>
+                <div className="grow"><strong>{session.requesterName}</strong><p>{session.deviceName} · 批准于 {formatDate(session.updatedAt)}</p></div>
+                <button className="button" aria-label={`结束会话 · ${session.requesterName}`} disabled={blocked || !serverReady} onClick={() => endSession(session.id)}>结束会话</button>
+              </div>)}
+            </section>}
             <div className="section-heading device-section-heading"><div><h2>设备列表 <span className="count">{state.devices.length}</span></h2><p>只有主机批准后，才能配对并开始串流。</p></div><span className="small-label">每 3 秒自动更新</span></div>
             {configChanged && <div className="banner warning"><span>有尚未保存的连接设置，请保存后再开始串流。</span><button className="text-button" onClick={() => navigate('settings')}>查看设置</button></div>}
             {missingMoonlight && <div className="banner warning"><span>未找到 Moonlight 客户端，暂时无法配对或启动串流。</span><button className="text-button" onClick={() => navigate('diagnostics')}>选择组件</button></div>}

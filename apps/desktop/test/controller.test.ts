@@ -215,8 +215,9 @@ for(const scenario of [
 
 async function mediaFixture(t:TestContext) {
   const server=await createApp({databasePath:':memory:',inviteCode:'media-store-invite'});
-  const service={failSessions:false};
+  const service={failSessions:false,failEnd:false};
   server.addHook('onRequest',async(request,reply)=>{
+    if(service.failEnd&&request.url.endsWith('/end'))return reply.code(503).send({message:'Session end temporarily unavailable'});
     if(service.failSessions&&request.url==='/v1/sessions')return reply.code(503).send({message:'Session sync temporarily unavailable'});
   });
   const serverUrl=await server.listen({host:'127.0.0.1',port:0});
@@ -249,6 +250,54 @@ async function mediaFixture(t:TestContext) {
   await host.controller.decide(sessionId,true);
   return {host:host.controller,client:client.controller,storage:client.storage,processes:client.processes,open:client.open,deviceId,sessionId,serverUrl,service};
 }
+
+test('host ends one approved session and the requester can cancel a new request without losing access',async t=>{
+  const {host,client,processes,deviceId,sessionId}=await mediaFixture(t);
+  await client.stream(deviceId);
+  await client.sendClipboard(sessionId,'test message');
+  assert.equal((await host.refresh()).clipboard.length,1);
+  const ended=await host.end(sessionId);
+  assert.equal(ended.sessions.find(s=>s.id===sessionId)?.status,'ended');
+  assert.equal(ended.clipboard.length,0);
+  assert.equal((await client.refresh()).operation,null);
+  assert.equal(processes[0].terminated,true);
+  const pending=(await client.request(deviceId)).sessions.find(s=>s.status==='pending')!;
+  assert.notEqual(pending.id,sessionId);
+  await client.end(pending.id);
+  assert.equal((await host.refresh(true)).incoming.length,0);
+  assert.equal(host.snapshot().sessions.find(s=>s.id===pending.id)?.status,'ended');
+  assert.ok((await client.request(deviceId)).sessions.some(s=>s.status==='pending'));
+});
+
+test('ending another request leaves the active stream alone and failed ends can be retried',async t=>{
+  const {host,client,processes,deviceId,sessionId,service}=await mediaFixture(t);
+  await client.stream(deviceId);
+  await host.request(deviceId);
+  await client.refresh();
+  const other=host.snapshot().sessions.find(s=>s.status==='pending')!;
+  await assert.rejects(()=>client.end(other.id),/会话/);
+  assert.equal((await host.refresh(true)).incoming[0].id,other.id);
+  service.failEnd=true;
+  await assert.rejects(()=>host.end(sessionId),/unavailable/);
+  assert.equal(host.snapshot().sessions.find(s=>s.id===sessionId)?.status,'approved');
+  service.failEnd=false;
+  await host.end(other.id);
+  assert.equal((await client.refresh()).operation?.kind,'stream');
+  assert.equal(processes[0].terminated,false);
+  await host.end(sessionId);
+  await client.refresh();
+  assert.equal(processes[0].terminated,true);
+});
+
+test('requester can end an approval after pairing without starting a stream',async t=>{
+  const {host,client,processes,deviceId,sessionId}=await mediaFixture(t);
+  await client.pair(deviceId);
+  processes[0].exit(0);
+  await client.end(sessionId);
+  assert.equal((await host.refresh()).sessions.find(s=>s.id===sessionId)?.status,'ended');
+  await assert.rejects(()=>client.stream(deviceId),/批准/);
+  assert.equal(processes.length,1);
+});
 
 test('failed durable media saves never launch, including a second attempt',async t=>{
   const {client,storage,processes,deviceId}=await mediaFixture(t);

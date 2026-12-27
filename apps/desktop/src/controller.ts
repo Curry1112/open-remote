@@ -317,11 +317,22 @@ export class Controller {
     const child=this.child;this.child=null;this.operation=null;this.activeSessionId=null;
     child?.terminate();
   }
-  private async endSession(id:string):Promise<void> {
+  async end(id:string):Promise<LocalState> {
+    const session=this.sessions.find(item=>item.id===id);
+    if(!this.connected||!this.saved.user||!session||!['pending','approved'].includes(session.status))throw new Error('会话已失效，请刷新后重试。');
+    await this.endSession(id,true);
+    if(this.refreshing)await this.refreshing;
+    return this.refresh(true);
+  }
+  private async endSession(id:string,waitForConfirmation=false):Promise<void> {
+    // Local media stops are final even offline. Remote actions stay retryable until acknowledged.
+    const request=this.api(`/sessions/${encodeURIComponent(id)}/end`,'POST',{});
+    if(waitForConfirmation)await request;
+    if(this.activeSessionId===id)this.terminate();
     const session=this.sessions.find(item=>item.id===id);
     if(session)session.status='ended';
     if(this.fileJob?.view.sessionId===id)this.abortFile();
-    await this.api(`/sessions/${encodeURIComponent(id)}/end`,'POST',{});
+    if(!waitForConfirmation)await request;
   }
   async stop():Promise<LocalState> {
     const active=this.activeSessionId;this.terminate();
