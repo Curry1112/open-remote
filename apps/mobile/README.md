@@ -12,10 +12,11 @@ React Native / Expo 移动管理端，复用现有 Open Remote 管理服务。�
 npm ci
 npm run test:mobile
 npm run typecheck:mobile
+npm exec --workspace @open-remote/mobile -- expo install --check
 npm run export:mobile
 ```
 
-依赖固定为 Expo 58.1.2、React Native 0.88.2 和 React 19.3.0，原生依赖按 Expo 的兼容清单选择。使用 development build；Expo Go 不作为目标运行时。无需 EAS 账户或付费构建服务。
+依赖固定为 Expo 58.1.5、expo-dev-client 58.0.23、React Native 0.88.2 和 React 19.3.0，原生依赖按 Expo 的兼容清单选择。使用 development build；Expo Go 不作为目标运行时。无需 EAS 账户或付费构建服务。
 
 Android 开发需要 JDK 21、Android SDK、已连接设备或模拟器：
 
