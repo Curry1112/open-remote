@@ -248,7 +248,7 @@ async function mediaFixture(t:TestContext) {
   await host.controller.refresh(true);
   const sessionId=host.controller.snapshot().incoming[0].id;
   await host.controller.decide(sessionId,true);
-  return {host:host.controller,client:client.controller,storage:client.storage,processes:client.processes,open:client.open,deviceId,sessionId,serverUrl,service};
+  return {host:host.controller,client:client.controller,storage:client.storage,processes:client.processes,open:client.open,deviceId,sessionId,serverUrl,service,make};
 }
 
 test('host ends one approved session and the requester can cancel a new request without losing access',async t=>{
@@ -267,6 +267,31 @@ test('host ends one approved session and the requester can cancel a new request 
   assert.equal((await host.refresh(true)).incoming.length,0);
   assert.equal(host.snapshot().sessions.find(s=>s.id===pending.id)?.status,'ended');
   assert.ok((await client.request(deviceId)).sessions.some(s=>s.status==='pending'));
+});
+
+test('ending one of two shared streams preserves the other and requires fresh approval to reconnect',async t=>{
+  const {host,client,processes,deviceId,sessionId,make}=await mediaFixture(t);
+  const other=await make('store-other');
+  await other.controller.claim((await host.share(deviceId)).code);
+  await other.controller.request(deviceId);
+  const otherId=(await host.refresh(true)).incoming[0].id;
+  await host.decide(otherId,true);
+  await client.stream(deviceId);
+  await other.controller.stream(deviceId);
+
+  const ended=await host.end(sessionId);
+  assert.equal(ended.sessions.find(s=>s.id===otherId)?.status,'approved');
+  assert.equal((await client.refresh()).operation,null);
+  assert.equal(processes[0].terminated,true);
+  assert.equal((await other.controller.refresh()).operation?.kind,'stream');
+  assert.equal(other.processes[0].terminated,false);
+
+  await client.request(deviceId);
+  const retryId=(await host.refresh(true)).incoming[0].id;
+  assert.notEqual(retryId,sessionId);
+  await assert.rejects(()=>client.stream(deviceId),/批准/);
+  await host.decide(retryId,true);
+  assert.equal((await client.stream(deviceId)).operation?.kind,'stream');
 });
 
 test('ending another request leaves the active stream alone and failed ends can be retried',async t=>{
