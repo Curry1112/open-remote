@@ -16,6 +16,15 @@ test('host panel offers uninstall after a restart with the host present',()=>{
   assert.match(html,/<button[^>]*>卸载内置主机<\/button>/);
   assert.doesNotMatch(html,/安装内置主机|disabled/);
 });
+test('host files do not imply that the service or its streaming process started',()=>{
+  assert.match(render({installed:true}),/服务状态未知/);
+  assert.match(render({installed:true,service:'missing'}),/未找到服务/);
+  assert.match(render({installed:true,service:'conflict'}),/服务归属不明/);
+  assert.match(render({installed:true,service:'stopped'}),/服务已停止/);
+  const html=render({installed:true,service:'running',running:false});
+  assert.match(html,/服务运行中/);
+  assert.match(html,/主机进程未运行/);
+});
 test('unverified host resources never show success or enable a host change',()=>{
   for(const installed of [false,true]){
     const html=render({installerPath:'',installed});

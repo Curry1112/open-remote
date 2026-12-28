@@ -93,7 +93,7 @@ test('stopped-service directory backup restores persistent state without revivin
   const users = [owner, guest, nextGuest];
   const before = await Promise.all(users.map(user => snapshot(user.token)));
   assert.deepEqual(before.map(state => state.me), users.map(user => ({ user: user.user })));
-  assert.deepEqual(before[0].devices.devices, [changed.device]);
+  assert.deepEqual(before[0].devices.devices, [{ ...changed.device, sharedWith: [guest.user] }]);
   assert.deepEqual(before[1].devices.devices, [changed.device]);
   assert.equal(changed.device.ownerId, owner.user.id);
   assert.deepEqual(before[2].devices.devices, []);

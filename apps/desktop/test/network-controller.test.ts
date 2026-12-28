@@ -13,7 +13,10 @@ async function until(check:()=>boolean) {const end=Date.now()+5000;while(!check(
 async function fixture(t:TestContext,heartbeats?:unknown[]) {
   const app=await createApp({databasePath:':memory:',inviteCode:'owned-controller-invite',networkBootstrap:bootstrap});
   app.addHook('preHandler',async request=>{if(request.url.endsWith('/heartbeat'))heartbeats?.push(request.body);});
-  const service={failBegin:false};
+  const service={failBegin:false,offline:false};
+  app.addHook('preHandler',async(request,reply)=>{
+    if(service.offline&&request.url==='/v1/devices')return reply.code(503).send({message:'offline'});
+  });
   app.addHook('preSerialization',async(request,reply,payload)=>{
     if(service.failBegin&&request.url.endsWith('/network/begin')){reply.code(503);return {message:'begin response unavailable'};}return payload;
   });
@@ -52,10 +55,49 @@ test('external setup, login, diagnostics and enrollment never join or change its
   assert.equal(runs.length,0);
 });
 
+test('saving owned mode joins once and reopening a registered device starts a fresh generation',async t=>{
+  const f=await fixture(t),host=await f.make('auto-host','external');
+  const result=await host.c.saveConfig({...host.c.snapshot().config,networkMode:'owned',network:'easytier',address:''});
+  assert.equal(result.networkState.status,'joining');
+  await until(()=>host.runs.length===1);
+  host.runs[0].update({status:'ready',address:'10.126.126.2',error:null});
+  const first=await host.c.refresh(true);
+  await host.c.shutdown();
+  const reopened=await f.make('auto-host','owned',Promise.resolve(),host.storage.value);
+  await until(()=>reopened.runs.length===1);
+  assert.equal(reopened.c.snapshot().networkState.generation,2);
+  assert.equal(reopened.c.snapshot().deviceId,first.deviceId);
+  await reopened.c.leaveNetwork();
+  await reopened.c.refresh(true);
+  assert.equal(reopened.runs.length,1);
+});
+
+test('a failed startup sync defers automatic join until recovery, and explicit leave cancels it',async t=>{
+  const f=await fixture(t),host=await f.make('offline-reopen');
+  await until(()=>host.runs.length===1);
+  host.runs[0].update({status:'ready',address:'10.126.126.2',error:null});
+  await host.c.refresh(true);await host.c.shutdown();
+  f.service.offline=true;
+  const reopened=await f.make('offline-reopen','owned',Promise.resolve(),host.storage.value);
+  assert.equal(reopened.c.snapshot().connected,false);
+  assert.equal(reopened.runs.length,0);
+  f.service.offline=false;
+  assert.equal((await reopened.c.refresh()).networkState.status,'joining');
+  await until(()=>reopened.runs.length===1);
+  await reopened.c.leaveNetwork();
+  await reopened.c.refresh();
+  assert.equal(reopened.runs.length,1);
+  f.service.offline=true;
+  const cancelled=await f.make('offline-reopen','owned',Promise.resolve(),reopened.storage.value);
+  await cancelled.c.leaveNetwork();
+  f.service.offline=false;
+  assert.equal((await cancelled.c.refresh()).networkState.status,'idle');
+});
+
 test('owned join returns immediately, enrolls only a real address and starts a fresh generation on rejoin',async t=>{
   const f=await fixture(t),{c,runs,storage}=await f.make('owned-host');
   await assert.rejects(c.enroll(),/加入|地址/);
-  const joining=await c.joinNetwork();
+  const joining=c.snapshot();
   assert.equal(joining.networkState.status,'joining');assert.equal(joining.deviceId,null);
   await until(()=>runs.length===1);
   assert.equal(c.snapshot().networkState.status,'waiting');
@@ -86,7 +128,7 @@ test('owned join returns immediately, enrolls only a real address and starts a f
 
 test('owned address changes end the old media approval and transient revocation needs a new service generation',async t=>{
   const f=await fixture(t),host=await f.make('address-host'),client=await f.make('address-client','external');
-  await host.c.joinNetwork();await until(()=>host.runs.length===1);
+  await until(()=>host.runs.length===1);
   host.runs[0].update({status:'ready',address:'10.126.126.2',error:null});
   const ready=await host.c.refresh(true),id=ready.deviceId!;
   await client.c.claim((await host.c.share(id)).code);
@@ -108,7 +150,7 @@ test('owned address changes end the old media approval and transient revocation 
 
 test('lost begin response stops the attempt without starting core or guessing the next generation',async t=>{
   const f=await fixture(t),host=await f.make('lost-begin-host');
-  await host.c.joinNetwork();await until(()=>host.runs.length===1);
+  await until(()=>host.runs.length===1);
   host.runs[0].update({status:'ready',address:'10.126.126.2',error:null});await host.c.refresh(true);await host.c.leaveNetwork();
   f.service.failBegin=true;
   await host.c.joinNetwork();await until(()=>host.c.snapshot().networkState.status==='failed');
@@ -120,7 +162,7 @@ test('lost begin response stops the attempt without starting core or guessing th
 test('waiting after begin does not close a generation before its first ready observation',async t=>{
   const heartbeats:unknown[]=[];
   const f=await fixture(t,heartbeats),host=await f.make('waiting-generation-host');
-  await host.c.joinNetwork();await until(()=>host.runs.length===1);
+  await until(()=>host.runs.length===1);
   host.runs[0].update({status:'ready',address:'10.126.126.2',error:null});
   await host.c.refresh(true);await host.c.leaveNetwork();
   heartbeats.length=0;
@@ -136,7 +178,7 @@ test('leave publishes offline while native cleanup is still pending',async t=>{
   const heartbeats:unknown[]=[],cleanup=Promise.withResolvers<void>();
   const f=await fixture(t,heartbeats),host=await f.make('leaving-host','owned',cleanup.promise);
   try {
-    await host.c.joinNetwork();await until(()=>host.runs.length===1);
+    await until(()=>host.runs.length===1);
     host.runs[0].update({status:'ready',address:'10.126.126.2',error:null});await host.c.refresh(true);
     heartbeats.length=0;
     const leaving=host.c.leaveNetwork();
@@ -149,7 +191,7 @@ test('leave publishes offline while native cleanup is still pending',async t=>{
 
 test('a rejected owned heartbeat stops the local run instead of keeping a stale address ready',async t=>{
   const f=await fixture(t),host=await f.make('stale-heartbeat-host');
-  await host.c.joinNetwork();await until(()=>host.runs.length===1);
+  await until(()=>host.runs.length===1);
   host.runs[0].update({status:'ready',address:'10.126.126.2',error:null});await host.c.refresh(true);
   const saved=host.storage.value;
   const result=await f.app.inject({method:'POST',url:`/v1/devices/${saved.deviceId}/network/begin`,headers:{authorization:`Bearer ${saved.deviceToken}`},payload:{expectedGeneration:1}});
@@ -161,7 +203,7 @@ test('a rejected owned heartbeat stops the local run instead of keeping a stale 
 
 test('a remotely removed stopped owned device can enroll again without losing the owner login',async t=>{
   const f=await fixture(t),host=await f.make('deleted-stopped-host');
-  await host.c.joinNetwork();await until(()=>host.runs.length===1);
+  await until(()=>host.runs.length===1);
   host.runs[0].update({status:'ready',address:'10.126.126.2',error:null});await host.c.refresh(true);await host.c.leaveNetwork();
   const {deviceId,token,user}=host.storage.value;
   const deleted=await f.app.inject({method:'DELETE',url:`/v1/devices/${deviceId}`,headers:{authorization:`Bearer ${token}`}});
@@ -181,7 +223,7 @@ test('a remotely removed stopped owned device can enroll again without losing th
 
 test('reopening clears a remotely removed owned registration before polling device inboxes',async t=>{
   const f=await fixture(t),host=await f.make('deleted-reopened-host');
-  await host.c.joinNetwork();await until(()=>host.runs.length===1);
+  await until(()=>host.runs.length===1);
   host.runs[0].update({status:'ready',address:'10.126.126.2',error:null});await host.c.refresh(true);await host.c.shutdown();
   const saved=structuredClone(host.storage.value);
   const deleted=await f.app.inject({method:'DELETE',url:`/v1/devices/${saved.deviceId}`,headers:{authorization:`Bearer ${saved.token}`}});
@@ -190,11 +232,26 @@ test('reopening clears a remotely removed owned registration before polling devi
   assert.equal(state.deviceId,null);assert.equal(state.connected,true);assert.equal(state.lastError,null);
   assert.deepEqual(state.user,saved.user);assert.equal(reopened.storage.value.token,saved.token);
   assert.equal(reopened.runs.length,0);assert.equal(state.networkState.status,'idle');
+  const again=await f.make('deleted-reopened-host','owned',Promise.resolve(),reopened.storage.value);
+  assert.equal(again.c.snapshot().networkState.status,'idle');
+  assert.match(again.c.snapshot().networkState.error??'',/移除/);
+  await again.c.joinNetwork();await until(()=>again.runs.length===1);
+  again.runs[0].update({status:'ready',address:'10.126.126.3',error:null});
+  const newId=(await again.c.refresh(true)).deviceId;
+  assert.ok(newId);assert.notEqual(newId,saved.deviceId);
+  await again.c.shutdown();
+  const resumed=await f.make('deleted-reopened-host','owned',Promise.resolve(),again.storage.value);
+  assert.equal(resumed.c.snapshot().networkState.status,'joining');
+  await until(()=>resumed.runs.length===1);
+  await resumed.c.remove(newId);
+  const local=await f.make('deleted-reopened-host','owned',Promise.resolve(),resumed.storage.value);
+  assert.equal(local.c.snapshot().networkState.status,'idle');
+  assert.equal(local.c.snapshot().deviceId,null);
 });
 
 test('remotely removing an owned device while waiting aborts its run before another ready observation',async t=>{
   const f=await fixture(t),host=await f.make('deleted-waiting-host');
-  await host.c.joinNetwork();await until(()=>host.runs.length===1);
+  await until(()=>host.runs.length===1);
   host.runs[0].update({status:'ready',address:'10.126.126.2',error:null});await host.c.refresh(true);await host.c.leaveNetwork();
   await host.c.joinNetwork();await until(()=>host.runs.length===2);
   const saved=host.storage.value;
@@ -209,11 +266,14 @@ test('remotely removing an owned device while waiting aborts its run before anot
 
 test('local address revocation stops this application media process before remote synchronization',async t=>{
   const f=await fixture(t),host=await f.make('local-address-host'),target=await f.make('local-address-target','external');
-  await host.c.joinNetwork();await until(()=>host.runs.length===1);
+  await until(()=>host.runs.length===1);
   host.runs[0].update({status:'ready',address:'10.126.126.2',error:null});await host.c.refresh(true);
   await target.c.enroll();const id=target.c.snapshot().deviceId!;
   await host.c.claim((await target.c.share(id)).code);await host.c.request(id);
   await target.c.refresh(true);await target.c.decide(target.c.snapshot().incoming[0].id,true);
+  host.runs[0].update({status:'waiting',address:null,error:null});
+  await assert.rejects(host.c.stream(id),/专用网络/);
+  host.runs[0].update({status:'ready',address:'10.126.126.2',error:null});
   await host.c.stream(id);assert.equal(host.counts().launched,1);
   host.runs[0].update({status:'waiting',address:null,error:null});
   assert.equal(host.counts().terminated,1);assert.equal(host.c.snapshot().operation,null);

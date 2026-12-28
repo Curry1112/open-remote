@@ -21,8 +21,8 @@ const actionNames: Record<string, string> = {
   'device.enroll': '登记设备', 'device.share': '创建设备共享', 'device.claim': '领取设备共享',
   'session.request': '申请连接', 'session.approve': '批准连接', 'session.reject': '拒绝连接',
   'auth.registered': '注册', 'auth.logged_in': '登录', 'auth.logged_out': '退出登录',
-  'device.created': '登记设备', 'device.updated': '更新设备', 'device.deleted': '移除设备', 'device.network.begin': '启动组网',
-  'device.shared': '创建设备共享', 'device.claimed': '领取设备共享', 'device.access_revoked': '撤销设备共享',
+  'media.authorized': '核验媒体授权', 'device.created': '登记设备', 'device.updated': '更新设备', 'device.deleted': '移除设备', 'device.network.begin': '启动组网',
+  'device.shared': '创建设备共享', 'device.claimed': '领取设备共享', 'device.access_revoked': '撤销全部共享', 'device.user_revoked': '撤销单个账号共享',
   'session.requested': '申请连接', 'session.approved': '批准连接', 'session.rejected': '拒绝连接',
   'session.ended': '结束会话', 'session.expired': '申请过期', 'file.started': '开始文件传输',
   'clipboard.sent': '发送剪贴板文本', 'clipboard.received': '接收剪贴板文本', 'clipboard.dismissed': '丢弃剪贴板文本',
@@ -63,25 +63,28 @@ export function NetworkSettings({ state, draft, blocked, configChanged, onModeCh
   const active = ['joining', 'waiting', 'ready', 'leaving'].includes(runtime.status);
   const statusNames = { idle: '尚未加入', joining: '正在加入，等待 Windows 授权', waiting: '等待网络分配地址', ready: '实际地址就绪', leaving: '正在退出并清理', stopped: '已退出', failed: '加入未完成' };
   return <>
-    <div className="field"><label htmlFor="network-mode">本机组网方式</label><select id="network-mode" value={draft.networkMode} disabled={blocked || Boolean(state.deviceId) || active} onChange={event => onModeChange(event.target.value as LocalConfig['networkMode'])}><option value="external">使用现有网络</option><option value="owned">由本应用加入专用网络</option></select><small>{state.deviceId ? '切换组网方式需移除本机后重新登记，现有共享与连接授权将失效。' : '可使用现有网络或服务配置的专用 EasyTier 网络。'}</small></div>
+    <div className="field"><label htmlFor="network-mode">本机组网方式</label><select id="network-mode" value={draft.networkMode} disabled={blocked || Boolean(state.deviceId) || active} onChange={event => onModeChange(event.target.value as LocalConfig['networkMode'])}><option value="external">使用现有网络</option><option value="owned">自动加入专用网络</option></select><small>{state.deviceId ? '切换组网方式需移除本机后重新登记，现有共享与连接授权将失效。' : '可使用现有网络或服务配置的专用 EasyTier 网络。'}</small></div>
     <div className="field"><label htmlFor="network">连接网络</label><select id="network" value={draft.network} disabled={blocked || owned} onChange={event => onNetworkChange(event.target.value as Network)}>{Object.entries(networkNames).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></div>
     <div className="field"><label htmlFor="address">{owned ? '实际组网地址' : '本机连接地址'}</label><input id="address" value={owned ? state.config.networkMode === 'owned' ? runtime.address ?? '' : '' : draft.address} readOnly={owned} onChange={owned ? undefined : event => onAddressChange(event.target.value)} placeholder={owned ? '加入后自动获取实际 IPv4 地址' : '组网 IP 或主机名'} /><small>{owned ? '地址由网络组件实际观察，退出后失效；地址就绪不代表对端可达或串流成功。' : '填写对端能访问的地址。登记不会自动组网。'}</small></div>
-    {owned && <div className="field full"><p className="section-copy" role="status" aria-live="polite">{statusNames[runtime.status]}</p>{runtime.error && <p className="banner error" role="alert">{runtime.error}</p>}<div className="inline-actions">{active ? <button className="button" type="button" disabled={runtime.status === 'leaving'} onClick={onLeave}>{runtime.status === 'joining' || runtime.status === 'waiting' ? '取消加入' : runtime.status === 'leaving' ? '正在退出' : '退出专用网络'}</button> : <button className="button" type="button" disabled={blocked || configChanged || !state.user || !state.connected || state.config.networkMode !== 'owned'} onClick={onJoin}>加入专用网络</button>}</div><small>{configChanged ? '先保存组网方式与控制服务设置，再加入。' : '取得实际地址后自动登记本机；退出仅停止本程序拥有的网络实例。'}</small></div>}
+    {owned && <div className="field full"><p className="section-copy" role="status" aria-live="polite">{statusNames[runtime.status]}</p>{runtime.error && <p className="banner error" role="alert">{runtime.error}</p>}<div className="inline-actions">{active ? <button className="button" type="button" disabled={runtime.status === 'leaving'} onClick={onLeave}>{runtime.status === 'joining' || runtime.status === 'waiting' ? '取消加入' : runtime.status === 'leaving' ? '正在退出' : '退出专用网络'}</button> : <button className="button" type="button" disabled={blocked || configChanged || !state.user || !state.connected || state.config.networkMode !== 'owned'} onClick={onJoin}>加入专用网络</button>}</div><small>{state.config.networkMode !== 'owned' ? '保存后自动加入，Windows 可能请求管理员确认。' : '登录或重开时自动加入，取得地址后登记本机。移除本机后需手动加入。退出仅停止本程序的网络实例。'}</small></div>}
   </>;
 }
 
 export function HostSettings({ host, blocked, onChange, onSettings }: {
   host: HostStatus; blocked: boolean; onChange(): void; onSettings(): void;
 }) {
+  const service = host.service ?? 'unknown';
+  const status = { running: '服务运行中', stopped: '服务已停止', missing: '未找到服务', conflict: '服务归属不明', unknown: '服务状态未知' };
   return <section className="panel technical-note">
     <div className="section-heading">
       <div><h2>内置 Windows 被控端</h2>
-        {host.installed && <p className="mono component-path">Apollo 已安装：{host.path}</p>}
+        {host.installed && <><p className="mono component-path">Apollo 主程序：{host.path}</p>
+          <p>{host.running === undefined ? '主机进程状态未知' : host.running ? '主机进程运行中' : '主机进程未运行'}</p></>}
         {!host.installerPath ? <p>随包 Apollo 安装器校验失败，请重新安装完整版本。</p>
           : !host.installed && !host.blockedReason && <p>随包 Apollo 安装器已校验，可在应用内安装。</p>}
         {host.blockedReason && <p>{host.blockedReason}</p>}
       </div>
-      <span className={`badge ${host.installed ? 'good' : 'warn'}`}>{host.installed ? '已安装' : '未安装'}</span>
+      <span className={`badge ${host.installed && service === 'running' ? 'good' : 'warn'}`}>{host.installed ? status[service] : '未安装'}</span>
     </div>
     <div className="inline-actions">
       <button className={host.installed ? 'button' : 'button primary'} disabled={blocked || !host.installerPath || Boolean(host.blockedReason)} onClick={onChange}>{host.installed ? '卸载内置主机' : '安装内置主机'}</button>
@@ -265,6 +268,16 @@ export default function App() {
     });
   }
 
+  function revokeAccess(device: Device, user?: { id: string; username: string }) {
+    const target = user ? `账号「${user.username}」` : '全部共享账号';
+    if (!window.confirm(`确定撤销${target}对「${device.name}」的访问？相关会话将结束，该设备所有未领取的分享码也会失效。已有 Apollo 配对需在主机上另行撤销。`)) return;
+    void execute('撤销共享', async () => {
+      receive(await (user ? api.revokeUser(device.id, user.id) : api.revoke(device.id)));
+      if (share?.deviceId === device.id) setShare(null);
+      setNotice(`已撤销${target}对「${device.name}」的共享访问。`);
+    });
+  }
+
   function endSession(id: string, cancelling = false) {
     void mutate(cancelling ? '取消申请' : '结束会话', () => api.end(id), cancelling ? '连接申请已取消。' : '会话已结束，设备共享保持不变。');
   }
@@ -320,10 +333,14 @@ export default function App() {
         })}><Icon path="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z" size={16} />读取主机应用列表</button>}
         {mine && <>
           <button className="text-button" disabled={blocked || !serverReady} onClick={() => void execute('生成分享码', async () => { setShare({ deviceId: device.id, ...await api.share(device.id) }); })}><Icon path="M7 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0ZM22 5a3 3 0 1 1-6 0 3 3 0 0 1 6 0Zm0 14a3 3 0 1 1-6 0 3 3 0 0 1 6 0ZM7 11l9-5M7 13l9 5" size={17} />分享设备</button>
-          <button className="text-button" disabled={blocked || !serverReady} onClick={() => void mutate('撤销共享', () => api.revoke(device.id), '该设备的共享授权已撤销。')}><Icon path="M3 3l18 18M10 6l2-1 8-2v8l-1 3M4 7v4q0 7 8 11l4-3" size={17} />撤销共享</button>
+          <button className="text-button" disabled={blocked || !serverReady} onClick={() => revokeAccess(device)}><Icon path="M3 3l18 18M10 6l2-1 8-2v8l-1 3M4 7v4q0 7 8 11l4-3" size={17} />撤销全部共享</button>
         </>}
         <button className="text-button danger" disabled={blocked || !serverReady} onClick={() => mine ? removeOwnedDevice(device) : void mutate('移除设备', () => api.remove(device.id))}><Icon path="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7" size={17} />移除设备</button>
       </div>
+      {mine && device.sharedWith?.map(user => <div className="approval-row" key={user.id}>
+        <div className="grow">已共享给 <strong>{user.username}</strong></div>
+        <button className="text-button danger" aria-label={`撤销共享 · ${user.username}`} disabled={blocked || !serverReady} onClick={() => revokeAccess(device, user)}>撤销共享</button>
+      </div>)}
       {approved && !here && mobile && !state.operation && <div className="app-picker">
         <p className="section-copy">移动端 · {mobile.app} · {mobile.resolution} · {mobile.fps} FPS · {mobile.bitrate} Mbps · {codecNames[mobile.codec]} · {mobile.fullscreen ? '全屏' : '窗口'}</p>
         <button className="text-button" disabled={blocked || !serverReady || !device.online || missingMoonlight || configChanged}
@@ -441,7 +458,7 @@ export default function App() {
               {selected ? renderDevice(selected) : <div className="empty-state device-empty">
                 <span className="empty-icon"><Icon path={pages[0].path} size={42} /></span>
                 <h1>还没有可访问的设备</h1>
-                <p>{state.config.networkMode === 'owned' ? '在设置中加入专用网络，取得地址后会自动登记本机。' : '在设置中填写本机连接地址，然后在左侧登记本机。'}<br />也可以输入分享码添加其他设备，连接时仍需主机批准。</p>
+                <p>{state.config.networkMode === 'owned' ? '专用网络取得地址后会自动登记本机，可在设置中查看状态。' : '在设置中填写本机连接地址，然后在左侧登记本机。'}<br />也可以输入分享码添加其他设备，连接时仍需主机批准。</p>
                 <button className="button primary" onClick={() => navigate('settings')}>配置本机</button>
               </div>}
               {share && share.deviceId === selectedId && <section className="panel share-result" role="status"><div><span className="eyebrow">一次性设备分享</span><h2>将分享码发给接收者</h2><p>到期时间 {formatDate(share.expiresAt)}。接收者领取后，连接仍需由主机批准。</p></div><code>{share.code}</code><button className="text-button" onClick={() => setShare(null)}>收起</button></section>}

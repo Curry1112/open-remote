@@ -2,7 +2,7 @@
 
 React Native / Expo 移动管理端，复用现有 Open Remote 管理服务。提供注册、登录、安全保存登录、设备列表、分享/认领、会话申请、批准/拒绝/结束、连接设置，以及复制已批准会话绑定的地址并尝试打开 Moonlight。
 
-管理端不内嵌视频播放器或 VPN。手机串流需要另外安装 [Open Remote Player](../../engines/mobile/README.md) 或官方 Moonlight，并事先建立能访问主机地址的 EasyTier、Tailscale 或其他网络路由。没有公网 IPv4/IPv6 不影响管理 API 的使用，但能否串流取决于手机与主机之间的实际网络。
+Android APK 包含 nonRoot Moonlight 原生播放器。iOS 仍使用[配套播放器](../../engines/mobile/README.md)或官方 Moonlight。手机需要能到达主机地址的网络路由，应用未内置移动 VPN。
 
 ## 运行源码
 
@@ -18,7 +18,7 @@ npm run export:mobile
 
 依赖固定为 Expo 58.1.5、expo-dev-client 58.0.23、React Native 0.88.2 和 React 19.3.0，原生依赖按 Expo 的兼容清单选择。使用 development build；Expo Go 不作为目标运行时。无需 EAS 账户或付费构建服务。
 
-Android 开发需要 JDK 21、Android SDK、已连接设备或模拟器：
+Android 开发先按[原生源代码准备步骤](../../engines/mobile/README.md#android)准备定版源码与依赖，再使用 JDK 21 或兼容版本、Android SDK 和模拟器运行。
 
 ```sh
 npm run run:mobile:android
@@ -34,7 +34,7 @@ npm run run:mobile:ios
 
 ## 独立构建
 
-Android 在仓库根目录生成项目，然后使用 Gradle 编译内含 JS 的 APK：
+Android 完成上述播放器源码准备后，在仓库根目录生成项目，再用 Gradle 编译单 APK。
 
 ```sh
 npm exec --workspace @open-remote/mobile -- expo prebuild --platform android --no-install
@@ -73,12 +73,12 @@ xcodebuild -workspace ios/OpenRemote.xcworkspace -scheme OpenRemote -configurati
 
 iPhone 和 iPad 根据系统设备类型推荐。Android 按整屏短边至少 600 dp 推荐平板档，折叠屏和特殊密度设备可手选。当前窗口宽度只影响布局。预设修改草稿的分辨率、帧率和码率，保留应用和编码偏好。两档均可在任一设备选择，可继续改为 4K 或其他组合。点「保存串流设置」后才用于下次启动。默认仍为 1080p60，不在已有连接中热切换。
 
-要由手机应用画质，安装独立的 Open Remote Player 后，从自己的已批准会话启动。两种播放器的配对彼此独立。
+先保存画质，再从本人的已批准会话启动。
 
-- Android 首次留空主机名，点「打开配套播放器配对」，手动添加已复制的地址并完成 PIN 配对。等应用列表出现，返回管理端，在主机名栏填写该播放器内的唯一主机名，核对地址和精确应用名，点「按保存画质启动播放器」。留空只打开主机列表。重名或无法核对时请手选主机，手选路径需在播放器中自行设置画质。
+- Android 点击「使用内置播放器连接」。播放器核对申请人、设备、地址与网络，按获批地址和精确应用名启动。首次连接在被控端输入 PIN。内置入口不复制地址，也不读取外部主机名字段。
 - iPhone 和 iPad 点「按保存画质启动播放器」，确认「应用一次」，手动选择对应主机及应用。离开播放器进入后台会清除未使用的画质。独立 URL 只携带画质，主机地址与应用名不随 URL 发送。
 - 播放时看统计浮层。144 FPS 是视频目标，显示 144 Hz 取决于设备、系统和当前显示模式。屏幕上限低于目标时只能按可用刷新率显示。收帧不足先检查主机输出和网络，再降低码率或帧率。解码不足可改用硬件支持的编码或降低分辨率。设备不提供的统计记为未知。全屏开关仅影响 Windows。
-- 断开后先停止独立播放器。重新启动须重新核验批准，会话结束后须重新申请。管理端不能停止独立播放器或撤销其配对。详见[实机验收](../../docs/streaming-acceptance.md#移动端高帧率)。
+- Android 内置播放器每 3 秒复核授权，请求限时 5 秒。核验失败时停止本机连接，返回时尝试结束管理会话。外部播放器需手动停止。Apollo 已保存的配对仍需单独撤销。详见[实机验收](../../docs/streaming-acceptance.md#移动端高帧率)。
 
 ## 从手机连接主机
 

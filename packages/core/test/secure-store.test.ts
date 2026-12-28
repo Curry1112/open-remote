@@ -50,6 +50,19 @@ test('new and legacy state load with an empty consumed-session list', async t =>
   } finally {await rm(dir,{recursive:true,force:true});}
 });
 
+test('device removal survives restart and an invalid removal flag fails closed',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'open-remote-store-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const path=join(dir,'state.bin'),protector=createProtector(),store=new SecureStore(path,protector);
+  const data=await store.load();
+  await store.save({...data,ownedDeviceRemoved:true});
+  assert.equal((await new SecureStore(path,protector).load()).ownedDeviceRemoved,true);
+  const invalid=protector.encryptString(JSON.stringify({...data,ownedDeviceRemoved:'false'}));
+  await writeFile(path,invalid);
+  await assert.rejects(store.load(),/解密/);
+  assert.deepEqual(await readFile(path),invalid);
+});
+
 test('legacy network configuration loads as external without rewriting the encrypted file', async () => {
   const dir=await mkdtemp(join(tmpdir(),'open-remote-store-'));
   const protector=createProtector();

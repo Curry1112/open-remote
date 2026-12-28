@@ -141,6 +141,19 @@ try {
   await expect(send).toBeDisabled();
   await expect(sendFile).toBeDisabled();
   checks.push('ending a selected session clears both recipients without redirecting either send to the remaining guest');
+  const revokeOther=page.getByRole('button',{name:'撤销共享 · smoke-other',exact:true});
+  page.once('dialog',dialog=>void dialog.dismiss());
+  await revokeOther.click();
+  await expect(revokeOther).toBeVisible();
+  page.once('dialog',dialog=>void dialog.accept());
+  await revokeOther.click();
+  await expect(revokeOther).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'撤销共享 · smoke-guest',exact:true})).toBeVisible();
+  await expect(inbound.getByRole('button',{name:'结束会话 · smoke-guest',exact:true})).toBeVisible();
+  const remaining=await fetch(`${serverUrl}/v1/devices`,{headers:{Authorization:`Bearer ${other.token}`}});
+  assert.equal(remaining.status,200);
+  assert.deepEqual((await remaining.json()).devices,[]);
+  checks.push('cancel preserves account access and confirmed revocation leaves the other guest approved');
   const sentText='Open Remote host clipboard · 中文\nsecond line';
   const receivedText='Open Remote guest clipboard · 接收';
   await application.evaluate(async({clipboard,ClipboardItem,dialog},ownedTexts)=>{

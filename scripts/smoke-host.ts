@@ -14,13 +14,13 @@ const env=Object.fromEntries(Object.entries(process.env).filter((pair):pair is [
 
 async function check(scenario:'clean'|'reopened'|'missing'){
   const installed=scenario==='reopened',verified=scenario!=='missing';
-  const userData=verified?profile:join(work,'fresh');
+  const userData=verified?profile:join(work,'fresh'),programFiles=verified?work:missing;
   await mkdir(userData,{recursive:true});
   // Restrict discovery to the fixture. Never invoke either host action.
   const app=await electron.launch({executablePath:String(electronPath),args:[verified?desktop:missing],
-    env:{...env,PATH:work,ProgramFiles:work,ProgramW6432:work,OPEN_REMOTE_DATA_DIR:userData},timeout:30_000});
+    env:{...env,PATH:work,ProgramFiles:programFiles,ProgramW6432:programFiles,OPEN_REMOTE_DATA_DIR:userData},timeout:30_000});
   try {
-    assert.deepEqual(await app.evaluate(({app})=>[app.isPackaged,app.getPath('userData'),process.env.ProgramFiles]),[false,userData,work]);
+    assert.deepEqual(await app.evaluate(({app})=>[app.isPackaged,app.getPath('userData'),process.env.ProgramFiles]),[false,userData,programFiles]);
     const page=await app.firstWindow();
     await page.getByRole('button',{name:'组件诊断',exact:true}).click();
     const panel=page.locator('section').filter({has:page.getByRole('heading',{name:'内置 Windows 被控端'})});
@@ -39,7 +39,9 @@ async function check(scenario:'clean'|'reopened'|'missing'){
     assert.equal(component.installed,installed);
     if(installed){
       assert.equal(component.source,'bundled');
-      assert.equal(host.path,join(bundledHostRoot(profile),'sunshine.exe'));
+      await expect(panel).toContainText('服务状态未知');
+      await expect(panel).toContainText('主机进程状态未知');
+      assert.equal(host.path,join(bundledHostRoot(work),'sunshine.exe'));
       assert.equal(component.path,host.path);
     }else if(verified){
       await expect(action).toBeEnabled();
@@ -55,8 +57,8 @@ async function check(scenario:'clean'|'reopened'|'missing'){
 
 try {
   await check('clean');
-  await mkdir(bundledHostRoot(profile),{recursive:true});
-  await writeFile(join(bundledHostRoot(profile),'sunshine.exe'),'inert');
+  await mkdir(bundledHostRoot(work),{recursive:true});
+  await writeFile(join(bundledHostRoot(work),'sunshine.exe'),'inert');
   await check('reopened');
   await cp(join(desktop,'dist'),join(missing,'dist'),{recursive:true});
   await cp(join(desktop,'package.json'),join(missing,'package.json'));

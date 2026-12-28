@@ -436,7 +436,11 @@ for (const os of ['ios', 'android']) for (const tablet of [true, false]) {
       if (os === 'android') await fill(ui, 'Moonlight 已配对主机名（选填）', 'Studio');
       await press(ui, 'player-one'); await press(ui, 'player-one');
       const url = 'openremote-player://v1/' + resolution + '/144/' + bitrate + '/hevc';
-      const expected = os === 'android' ? ['Studio', ' 游戏 ', url] : [url];
+      const expected = os === 'android' ? [' 游戏 ', url, {
+        serverUrl: 'https://remote.example', token: 'saved-token', userId: guest.id, sessionId: 'one',
+        deviceId: 'workstation', address: '100.64.0.20', network: 'tailscale',
+      }] : [url];
+      if (os === 'android') assert.equal(f.calls.some(call => call.method === 'copy'), false);
       assert.deepEqual((os === 'android' ? open : link).mock.calls.map(c => c.arguments), [expected, expected]);
       assert.equal(f.calls.some(c => ['openMoonlight', 'sendProfile'].includes(c.method)), false);
     } finally {

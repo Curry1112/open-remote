@@ -5,7 +5,7 @@ import { matchesEndpoint, normalizeServiceUrl, type ManagementClient, type Manag
 import { defaultServices, type MobileServices } from './src/services';
 import { defaultStreamProfile, highFrameRatePresets, playerUrl, profileSummary, validateStreamProfile, type StreamProfile } from './src/stream-profile';
 
-type Account = { client: ManagementClient; user: User; serverUrl: string };
+type Account = { client: ManagementClient; token: string; user: User; serverUrl: string };
 type Share = { deviceId: string; code: string; expiresAt: string };
 const statuses = { pending: '等待批准', approved: '已批准', rejected: '已拒绝', ended: '已结束' };
 const networks: Record<string, string> = { external: '外部网络', easytier: 'EasyTier', tailscale: 'Tailscale', manual: '手动网络' };
@@ -117,7 +117,7 @@ export default function App({ services = defaultServices }: { services?: MobileS
       const client = services.createClient(saved);
       const user = await client.me();
       if (!current(generation)) return;
-      setServerUrl(saved.serverUrl); showAccount({ client, user, serverUrl: saved.serverUrl });
+      setServerUrl(saved.serverUrl); showAccount({ client, user, ...saved });
       await load(generation, client);
     } catch (failure) {
       if (!current(generation)) return;
@@ -164,7 +164,7 @@ export default function App({ services = defaultServices }: { services?: MobileS
         });
       } catch { if (current(generation)) setError('安全存储不可用，登录信息未保存，请重试。'); return; }
       if (!persisted || !current(generation)) return;
-      setServerUrl(origin); showAccount({ client: issued, user: result.user, serverUrl: origin });
+      setServerUrl(origin); showAccount({ client: issued, user: result.user, serverUrl: origin, token: result.token });
       await load(generation, issued);
     } catch (failure) {
       if (current(generation)) {
@@ -227,16 +227,22 @@ export default function App({ services = defaultServices }: { services?: MobileS
         }
         return;
       }
-      await services.copyAddress(session.address);
-      if (!current(generation)) return;
-      if (action === 'copy') { setNotice('已复制会话绑定地址。'); return; }
-      if (!await authorized()) return;
+      if (action !== 'player' || Platform.OS !== 'android') {
+        await services.copyAddress(session.address);
+        if (!current(generation)) return;
+        if (action === 'copy') { setNotice('已复制会话绑定地址。'); return; }
+        if (!await authorized()) return;
+      }
       const name = pairedHost.sessionId === session.id ? pairedHost.name : '';
       if (action === 'player') {
-        const opened = await services.openPlayer(name, profile.app, playerUrl(profile));
+        const { serverUrl, token, user } = accountRef.current!;
+        const opened = await services.openPlayer(profile.app, playerUrl(profile), {
+          serverUrl, token, userId: user.id, sessionId: session.id, deviceId: session.deviceId, address: session.address, network: session.network,
+        });
         if (!current(generation)) return;
-        if (!opened) setError('地址已复制。无法打开 Open Remote Player，请安装配套播放器，或使用 Moonlight 手动设置画质。');
-        else if (Platform.OS === 'android' && !name.trim()) setNotice('已打开主机列表。配对后请返回填写主机名，再启动以应用画质。');
+        if (Platform.OS === 'android') {
+          if (!opened) setError('无法打开内置播放器，请检查安装版本或结束已有播放。');
+        } else if (!opened) setError('地址已复制。无法打开 Open Remote Player，请安装配套播放器，或使用 Moonlight 手动设置画质。');
         else setNotice('已请求使用保存的画质。请在播放器内核对主机和实际帧率。');
         return;
       }
@@ -275,7 +281,7 @@ export default function App({ services = defaultServices }: { services?: MobileS
         <Action id="authenticate" label={mode === 'login' ? '登录' : '创建账号'} onPress={authenticate} disabled={disabled || !serverUrl.trim() || !username.trim() || !secret || mode === 'register' && !inviteCode.trim()} />
         <Action id="auth-mode" label={mode === 'login' ? '切换到注册' : '返回登录'} onPress={() => { setMode(mode === 'login' ? 'register' : 'login'); setInviteCode(''); setError(''); }} disabled={disabled} subtle />
         {error && <><Action id="restore" label="重试恢复登录" onPress={restore} disabled={disabled} subtle /><Action id="clear-login" label="清除本机登录" onPress={logout} disabled={disabled} subtle /></>}
-        <Text style={styles.footnote}>登录凭据仅保存在系统安全存储。串流需要 Open Remote Player 或 Moonlight。</Text>
+        <Text style={styles.footnote}>登录凭据仅保存在系统安全存储。{Platform.OS === 'android' ? '已内置串流播放器。' : '串流需要 Open Remote Player 或 Moonlight。'}</Text>
       </View> : <>
         <View style={styles.tabs}>{(['devices', 'sessions', 'settings'] as const).map(value => <Pressable key={value} testID={`tab-${value}`} accessibilityRole="tab" accessibilityState={{ selected: tab === value, disabled }} accessibilityLabel={value === 'devices' ? '设备' : value === 'sessions' ? '会话' : '连接设置'} disabled={disabled} onPress={() => { setShare(null); setTab(value); }} style={[styles.tab, tab === value && styles.activeTab]}>
           <Text style={[styles.tabText, tab === value && styles.activeTabText]}>{value === 'devices' ? '设备' : value === 'sessions' ? '会话' : '连接设置'} {value !== 'settings' && <Text style={styles.count}>{value === 'devices' ? devices.length : sessions.length}</Text>}</Text>
@@ -326,10 +332,10 @@ export default function App({ services = defaultServices }: { services?: MobileS
                 {pairedHost.sessionId === session.id && pairedHost.name.trim() !== '' &&
                   <Text style={styles.meta}>将按名称在「{pairedHost.name}」启动「{profile.app}」。请确认它对应 {session.address}，重名时请留空并手选主机。</Text>}
                 <Action id={`player-${session.id}`} label={`打开 Open Remote Player ${session.deviceName}`}
-                  text={Platform.OS === 'android' && !(pairedHost.sessionId === session.id && pairedHost.name.trim()) ? '打开配套播放器配对' : '按保存画质启动播放器'}
+                  text={Platform.OS === 'android' ? '使用内置播放器连接' : '按保存画质启动播放器'}
                   disabled={disabled} onPress={() => connect(session, 'player')} />
                 <Text style={styles.meta}>{Platform.OS === 'android'
-                  ? 'Open Remote Player 需单独配对。配对后填写唯一主机名，再按保存画质启动。'
+                  ? '内置播放器只连接本次获批地址。首次连接仍需在主机输入 PIN，返回可停止播放。下方是外部 Moonlight 的可选入口。'
                   : '在 Open Remote Player 确认本次画质，手动选择对应的主机和应用。'}</Text>
                 <View style={styles.sessionActions}>
                   <Action id={`copy-${session.id}`} label={`复制地址 ${session.deviceName}`} text="复制地址" disabled={disabled} subtle onPress={() => connect(session, 'copy')} />
@@ -344,7 +350,7 @@ export default function App({ services = defaultServices }: { services?: MobileS
               })} />}
             </View>;
           })}
-          <View style={styles.guide}><Text style={styles.sectionTitle}>继续在 Moonlight 中连接</Text><Text style={styles.guideText}>1. 首次连接请在 Moonlight 添加已批准的地址。{Platform.OS === 'android' ? '已配对时请核对主机名，填写后会尝试启动所选应用。' : ''}</Text><Text style={styles.guideText}>2. 按 Moonlight 提示在主机端完成 PIN 配对，再选择应用开始串流。</Text><Text style={styles.guideText}>3. 使用 EasyTier、Tailscale 或其他 VPN 地址时，手机须先具备可达该地址的 VPN 路由。</Text><Text style={styles.footnote}>官方 Moonlight 需手动设置画质。结束授权后请同时停止外部播放器。</Text></View>
+          <View style={styles.guide}><Text style={styles.sectionTitle}>可选的外部 Moonlight 连接</Text><Text style={styles.guideText}>1. 首次连接请在 Moonlight 添加已批准的地址。{Platform.OS === 'android' ? '已配对时请核对主机名，填写后会尝试启动所选应用。' : ''}</Text><Text style={styles.guideText}>2. 按 Moonlight 提示在主机端完成 PIN 配对，再选择应用开始串流。</Text><Text style={styles.guideText}>3. 使用 EasyTier、Tailscale 或其他 VPN 地址时，手机须先具备可达该地址的 VPN 路由。</Text><Text style={styles.footnote}>官方 Moonlight 需手动设置画质。结束授权后请同时停止外部播放器。</Text></View>
         </> : <View style={styles.settingsCard}>
           <Text style={styles.sectionTitle}>移动端连接设置</Text>
           <Text style={styles.meta}>设置保存在本机。要在 Windows 控制端使用，请在已批准的会话中发送设置。</Text>

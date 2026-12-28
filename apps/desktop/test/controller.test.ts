@@ -295,6 +295,43 @@ test('ending one of two shared streams preserves the other and requires fresh ap
   assert.equal((await client.stream(deviceId)).operation?.kind,'stream');
 });
 
+test('revoking one account clears only its access, media approval and clipboard',async t=>{
+  const {host,client,processes,deviceId,sessionId,make,storage,serverUrl}=await mediaFixture(t);
+  const other=await make('store-other');
+  await other.controller.claim((await host.share(deviceId)).code);
+  await other.controller.request(deviceId);
+  const otherId=(await host.refresh(true)).incoming[0].id;
+  await host.decide(otherId,true);
+  await client.stream(deviceId);await other.controller.stream(deviceId);
+  await client.sendClipboard(sessionId,async()=>'first');
+  await other.controller.sendClipboard(otherId,async()=>'second');
+  const first=client.snapshot().user!,second=other.controller.snapshot().user!;
+  assert.deepEqual(host.snapshot().devices[0].sharedWith,[first,second]);
+  assert.equal(client.snapshot().devices[0].sharedWith,undefined);
+  await assert.rejects(client.revokeUser(deviceId,second.id),/共享账号/);
+  await assert.rejects(host.revokeUser(deviceId,host.snapshot().user!.id),/共享账号/);
+  const pendingCode=await host.share(deviceId);
+  const revoked=await host.revokeUser(deviceId,first.id);
+  assert.deepEqual(revoked.devices[0].sharedWith,[second]);
+  assert.deepEqual(revoked.clipboard.map(message=>message.sessionId),[otherId]);
+  assert.equal(revoked.sessions.find(s=>s.id===sessionId)?.status,'ended');
+  assert.equal((await client.refresh()).devices.length,0);
+  assert.equal(processes[0].terminated,true);
+  assert.equal((await other.controller.refresh()).operation?.kind,'stream');
+  assert.equal(other.processes[0].terminated,false);
+  await assert.rejects(client.request(deviceId),/Device not found/);
+  await assert.rejects(client.claim(pendingCode.code),/invalid or expired/);
+  await assert.rejects(host.revokeUser(deviceId,first.id),/共享账号/);
+  await client.claim((await host.share(deviceId)).code);
+  const oldMedia=await fetch(`${serverUrl}/v1/sessions/${sessionId}/media`,{headers:{Authorization:`Bearer ${storage.value.token}`}});
+  assert.equal(oldMedia.status,409);
+  await client.request(deviceId);
+  const pending=(await host.refresh(true)).incoming[0];
+  await host.revokeUser(deviceId,first.id);
+  await assert.rejects(host.decide(pending.id,true),/no longer pending/);
+  assert.equal((await other.controller.refresh()).operation?.kind,'stream');
+});
+
 test('ending another request leaves the active stream alone and failed ends can be retried',async t=>{
   const {host,client,processes,deviceId,sessionId,service}=await mediaFixture(t);
   await client.stream(deviceId);

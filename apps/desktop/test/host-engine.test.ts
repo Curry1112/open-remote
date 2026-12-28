@@ -2,7 +2,7 @@ import test,{type TestContext} from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdir,mkdtemp,readFile,rm,symlink,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {dirname,join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {defaultConfig} from '@open-remote/core';
 import {Controller} from '../src/controller.ts';
@@ -10,9 +10,14 @@ import {execute,inspect} from '../src/components.ts';
 import {assertHostChangeAllowed,bundledHostRoot,installBundledHost,installedHostPath,uninstallBundledHost} from '../src/host-engine.ts';
 
 const forbidden=async():Promise<never>=>assert.fail('unexpected execution');
-const empty={services:[],processes:[],registrations:[],firewall:[],display:false};
-function machine(inventory:unknown,run:typeof execute):typeof execute{
-  return async(file,...args)=>file.endsWith('powershell.exe')?JSON.stringify(inventory):run(file,...args);
+const empty={services:[],processes:[],registrations:[],firewall:[],ports:[],display:false};
+function machine(inventory:unknown,run:typeof execute,after:unknown=empty):typeof execute{
+  return async(file,args,timeout)=>{
+    if(timeout!==180_000)return JSON.stringify(inventory);
+    const result=await run(file,args,timeout);
+    inventory=after;
+    return result;
+  };
 }
 test('missing host engine blocks both changes before diagnostics or process execution',async()=>{
   const app=new Controller({store:{load:forbidden,save:forbidden},inspect:forbidden,execute:forbidden,launch:()=>assert.fail()});
@@ -37,7 +42,7 @@ async function fixture(t:TestContext){
   const root=bundledHostRoot(user),exe=join(root,'sunshine.exe'),uninstaller=join(root,'Uninstall.exe');
   await mkdir(root,{recursive:true});
   const stage=async()=>{await writeFile(exe,'inert');await writeFile(uninstaller,'inert');return '';};
-  const service={Name:'ApolloService',PathName:`"${join(root,'tools','sunshinesvc.exe')}"`};
+  const service={Name:'ApolloService',PathName:`"${join(root,'tools','sunshinesvc.exe')}"`,State:'Running'};
   const registration={Name:'Apollo',Command:`"${uninstaller}"`};
   const owned={...empty,services:[service],registrations:[registration],processes:[{Name:'sunshine.exe',ExecutablePath:exe}],firewall:[{ApplicationName:exe}]};
   return {user,root,exe,uninstaller,stage,service,registration,owned};
@@ -46,25 +51,21 @@ async function fixture(t:TestContext){
 test('NSIS uses a final unquoted destination with spaces and only runs once',async t=>{
   const {user,root,exe,stage,uninstaller,owned}=await fixture(t);
   assert.equal(await installedHostPath(user),null);
-  const installed=await installBundledHost('Apollo-0.4.6.exe',user,machine(empty,async(file,args,timeout,options)=>{
-    assert.equal(file,'Apollo-0.4.6.exe');
-    assert.deepEqual(args,['/S',`/D=${root}`]);
+  const installed=await installBundledHost('Apollo-0.4.6.exe',user,machine(empty,async(file,args,timeout)=>{
+    assert.ok(file.endsWith('powershell.exe'));
     assert.equal(timeout,180_000);
-    assert.equal(options?.windowsVerbatimArguments,true);
-    if(process.platform==='win32'){
-      // Inspect the raw Windows command line, without parsing the NSIS tail as argv.
-      const probe='[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);[Environment]::CommandLine;#';
-      const raw=await execute('powershell.exe',['-NoProfile','-NonInteractive','-Command',probe,...args],10000,options);
-      assert.equal(raw.slice(raw.lastIndexOf('/S ')).trimEnd(),`/S /D=${root}`);
-    }
+    const script=Buffer.from(args.at(-1)!,'base64').toString('utf16le');
+    assert.ok(script.includes(`-FilePath 'Apollo-0.4.6.exe' -ArgumentList '/S /D=${root}' -Verb RunAs -Wait -PassThru`));
+    assert.ok(script.endsWith('exit $p.ExitCode'));
     return stage();
-  }));
+  },owned));
   assert.equal(installed,exe);
-  assert.equal(await installBundledHost('Apollo-0.4.6.exe',user,forbidden),exe);
+  assert.equal(await installBundledHost('Apollo-0.4.6.exe',user,machine(owned,forbidden)),exe);
   let cleanup:Promise<void>|undefined;
   await uninstallBundledHost(user,machine(owned,async(file,args)=>{
-    assert.equal(file,uninstaller);assert.deepEqual(args,['/S']);
-    cleanup=delay(100).then(()=>rm(exe,{force:true}));return '';
+    assert.ok(file.endsWith('powershell.exe'));
+    assert.ok(Buffer.from(args.at(-1)!,'base64').toString('utf16le').includes(`-FilePath '${uninstaller}' -ArgumentList '/S' -Verb RunAs`));
+    cleanup=delay(100).then(async()=>{await rm(exe);await rm(uninstaller);});return '';
   }));
   assert.equal(await installedHostPath(user),null);
   await cleanup;
@@ -86,14 +87,31 @@ function Get-CimInstance {param($ClassName,$Filter)
 }
 function New-Object { [pscustomobject]@{Rules=@([pscustomobject]@{Name='Apollo';ApplicationName='external'},[pscustomobject]@{Name='Other'})} }
 `;
-    result=await execute(file,[...args.slice(0,-1),Buffer.from(mocks+script,'utf16le').toString('base64')]);
+    const fixture=script.replace('[Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()',`New-TestIP`);
+    const listeners=`
+function New-TestIP {
+  $ip=[pscustomobject]@{}
+  $ip | Add-Member ScriptMethod GetActiveTcpListeners { @([pscustomobject]@{Port=47990},[pscustomobject]@{Port=48000}) }
+  $ip | Add-Member ScriptMethod GetActiveUdpListeners { @([pscustomobject]@{Port=47998},[pscustomobject]@{Port=48010}) }
+  $ip
+}
+`;
+    result=await execute(file,[...args.slice(0,-1),Buffer.from(mocks+listeners+fixture,'utf16le').toString('base64')]);
     return result;
   };
   await assert.rejects(assertHostChangeAllowed('unused','install',simulate),/已有/);
   assert.deepEqual(JSON.parse(result),{
-    services:[{Name:'sunshinesvc',PathName:null}],processes:[{Name:'sunshine.exe',ExecutablePath:String.raw`C:\中文 主机\sunshine.exe`}],
-    registrations:[{Name:'Sunshine',Command:'external'}],display:true,firewall:[{ApplicationName:'external'}],
+    services:[{Name:'sunshinesvc',PathName:null,State:'Stopped'}],processes:[{Name:'sunshine.exe',ExecutablePath:String.raw`C:\中文 主机\sunshine.exe`}],
+    registrations:[{Name:'Sunshine',Command:'external'}],display:true,ports:[47990,47998],firewall:[{ApplicationName:'external'}],
   });
+});
+
+test('conflicting listeners and missing port inventory stop installation before UAC',async t=>{
+  const {user}=await fixture(t);
+  for(const ports of [[47984],[47989],[47990],[48010],[47998],[47999],[48000]]){
+    await assert.rejects(installBundledHost('setup.exe',user,machine({...empty,ports},forbidden)),new RegExp('端口.*'+ports[0]));
+  }
+  await assert.rejects(assertHostChangeAllowed(user,'install',async()=>JSON.stringify({...empty,ports:null})),/无法检查/);
 });
 
 test('machine checks include stopped services, installation records, processes and shared displays',async t=>{
@@ -119,6 +137,26 @@ test('machine checks include stopped services, installation records, processes a
     ])await assert.rejects(check(action,{...base,...conflict}),/已有|归属/);
     await assert.rejects(check(action,{}),/无法检查/);
     await assert.rejects(assertHostChangeAllowed(user,action,async()=>{throw new Error('unavailable');}),/无法检查/);
+  }
+});
+
+test('installer success requires a running service and an uninstall record for this host',async t=>{
+  const {user,exe,stage,service,owned,uninstaller}=await fixture(t);
+  for(const after of [empty,{...owned,services:[{...service,State:'Stopped'}]},
+    {...owned,services:[{...service,PathName:'elsewhere'}]},{...owned,registrations:[]}]){
+    await assert.rejects(installBundledHost('setup.exe',user,machine(empty,stage,after)),/服务|卸载记录/);
+    await rm(exe);await rm(uninstaller);
+  }
+  await assert.rejects(installBundledHost('setup.exe',user,machine(empty,async()=>{await writeFile(exe,'inert');return '';},owned)),/卸载程序/);
+});
+
+test('uninstall reports leftover service, registration or firewall rules after the files disappear',async t=>{
+  const {user,exe,stage,owned,uninstaller}=await fixture(t);
+  for(const field of ['services','registrations','firewall','processes'] as const){
+    await stage();
+    await assert.rejects(uninstallBundledHost(user,machine(owned,async()=>{
+      await rm(exe);await rm(uninstaller);return '';
+    },{...empty,[field]:owned[field]})),/卸载.*残留/);
   }
 });
 
@@ -169,13 +207,13 @@ test('never follow a linked host parent or use a nested uninstaller',async t=>{
   await assert.rejects(uninstallBundledHost(user,forbidden),/未找到内置主机卸载程序/);
   const other=join(user,'other');
   await mkdir(other);
-  await symlink(join(user,'host'),join(other,'host'),'junction');
+  await symlink(dirname(root),dirname(bundledHostRoot(other)),'junction');
   await assert.rejects(installedHostPath(other),/链接/);
   await assert.rejects(uninstallBundledHost(other,forbidden),/链接/);
 });
 
 test('controller refreshes host selection before changes and reports the installation after a restart',async t=>{
-  const {user,exe,stage,owned}=await fixture(t);
+  const {user,exe,stage,owned,uninstaller}=await fixture(t);
   const env=process.env;
   process.env={...env,ProgramFiles:user,PATH:''};
   t.after(()=>{process.env=env;});
@@ -189,8 +227,8 @@ test('controller refreshes host selection before changes and reports the install
     inspect:async cfg=>inspect(cfg,{bundledHostPath:await installedHostPath(user)??undefined,bundledHostInstallerPath:'setup.exe'}),
     execute:forbidden,launch:()=>assert.fail('unexpected launch'),
     host:{
-      install:async()=>{await installBundledHost('setup.exe',user,machine(inventory,async()=>{calls++;return stage();}));},
-      uninstall:()=>uninstallBundledHost(user,machine(inventory,async()=>{calls++;await rm(exe);return '';})),
+      install:async()=>{await installBundledHost('setup.exe',user,machine(inventory,async()=>{calls++;return stage();},owned));},
+      uninstall:()=>uninstallBundledHost(user,machine(inventory,async()=>{calls++;await rm(exe);await rm(uninstaller);return '';})),
     },
   });
   const app=controller();await app.initialize();

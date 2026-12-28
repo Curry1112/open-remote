@@ -2,7 +2,7 @@
 
 [管理端用法](../../apps/mobile/README.md) · [实机验收](../../docs/streaming-acceptance.md#移动端高帧率)
 
-这是独立安装的 Moonlight 衍生客户端。两份补丁分别以固定的上游源码为基线，只用于手机和平板。保留上游许可和归属。源码、第三方依赖及其对应源码的分发要求须在发布前单独核对。管理端的 Expo 导出和原生构建均不包含这个播放器。
+Android 管理端通过本地 Expo 模块编译定版 Moonlight 源码和原生库，iOS 使用独立播放器。发布前核对 GPL 许可、上游归属、第三方依赖和对应源码。
 
 ## Android
 
@@ -13,11 +13,12 @@ git clone https://github.com/moonlight-stream/moonlight-android.git local/player
 git -C local/player-android checkout --detach ac389578b6f2bfca107f21e6756355f48f56d81b
 git -C local/player-android submodule update --init --recursive
 git -C local/player-android apply ../../engines/mobile/moonlight-android.patch
-cd local/player-android
-./gradlew :app:assembleNonRootDebug
+curl -fLsS -o local/player-deps.zip https://github.com/moonlight-stream/moonlight-mobile-deps/releases/download/v4/moonlight-android-deps.zip
+echo '2452d0fdbd964dc13700583c7fca0252da77e5a835fd565701a6061b83579b4e  local/player-deps.zip' | sha256sum -c -
+unzip -q local/player-deps.zip -d local/player-android/libs
 ```
 
-包名为 `org.openremote.player`，与官方客户端分开。管理端通过显式 Intent 调用 ShortcutTrampoline。只沿本次应用启动 Intent 转发 OpenRemoteProfile，Game 在创建解码器、选择显示模式和构造 StreamConfiguration 前解析参数。帧率同时用于主机启动和串流配置，码率从 Mbps 转为 kbps。高帧率路径沿用上游显示模式选择及 Surface.setFrameRate。系统可能维持较低刷新率。
+以上命令使用 Bash，解压到新的空目录。已有相同版本及补丁的工作副本可通过环境变量 `OPEN_REMOTE_MOONLIGHT_ANDROID` 指定根目录。接着按[管理端构建说明](../../apps/mobile/README.md#独立构建)编译 `org.openremote.mobile`。Gradle 直接使用上游 Java、资源和 ndk-build 文件。只注册私有连接页、串流页和 USB 服务。原生入口使用会话绑定地址，不接受 URL 指定主机。控制服务仍要求 HTTPS，首次 Moonlight 发现与配对使用 HTTP。客户端凭据与主机证书按服务、账户和设备隔离在不参与备份的应用目录。
 
 浮层展示请求、串流配置、活动编码、解码器输出尺寸、收帧、解码输出、MediaCodec 渲染回调和 Display 报告的刷新率。解码输出可能含对齐填充。渲染回调在 Android 6 以下不可用，系统也可能合并或延迟回调。播放器的配置不是主机实测输出。
 

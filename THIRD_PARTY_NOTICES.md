@@ -80,3 +80,7 @@ Apollo 的 SudoVDA、虚拟网卡、编解码库和其他驱动必须分别核�
 Tailscale 官方 Windows/macOS/iOS GUI 包装层及官方托管控制面不属于其开源核心，本项目不将其作为自有开源代码打包。Headscale 是可选控制面，不表示本项目拥有 Tailscale 商标授权或所有网络都可直连。
 
 当前打包配置包含根目录许可 `LICENSE.open-remote.txt`、本文件和 `licenses/` 下的 React、React DOM、Scheduler 许可；Electron/Chromium 的声明由运行时发行附带。公开发行前仍须核对最终产物实际保留这些材料，并检查完整版权、许可证/NOTICE、对应版本源码获取方式及构建所需材料，单独核查驱动和打包辅助程序。此处的版本表与已复制的许可文件不应被宣传为完整法律或发行合规审计。
+
+## Android 内置播放器
+
+Open Remote Android 包含 [Moonlight Android](https://github.com/moonlight-stream/moonlight-android/tree/ac389578b6f2bfca107f21e6756355f48f56d81b) 的 nonRoot 客户端及其原生依赖。上游保留原作者版权，见[上游 GPL v3 许可](https://github.com/moonlight-stream/moonlight-android/blob/ac389578b6f2bfca107f21e6756355f48f56d81b/LICENSE.txt)。修改包括应用内启动、授权检查、画质参数和统计。固定源码、补丁及 v4 依赖见[构建说明](engines/mobile/README.md)。公开分发前仍需核对并提供完整对应源码和依赖声明。

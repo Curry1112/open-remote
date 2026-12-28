@@ -5,4 +5,38 @@ plugins {
 
 group = 'org.openremote.launcher'
 version = '0.1.0'
-android { namespace 'org.openremote.launcher' }
+def player = file(System.getenv('OPEN_REMOTE_MOONLIGHT_ANDROID') ?: '../../../../../local/player-android')
+def source = new File(player, 'app/src/main')
+if (!new File(source, 'java/com/limelight/Game.java').isFile() || !new File(player, 'libs/opus').isDirectory()) {
+    throw new GradleException('Prepare the pinned nonRoot Android source and v4 libraries per engines/mobile/README.md')
+}
+
+android {
+    namespace 'com.limelight'
+    buildFeatures { buildConfig = true }
+    defaultConfig {
+        buildConfigField 'boolean', 'ROOT_BUILD', 'false'
+        buildConfigField 'String', 'APPLICATION_ID', '"org.openremote.mobile"'
+        externalNativeBuild.ndkBuild.arguments 'PRODUCT_FLAVOR=nonRoot'
+        consumerProguardFiles 'player.pro'
+    }
+    sourceSets.main {
+        java.srcDir new File(source, 'java')
+        res.srcDir new File(source, 'res')
+        assets.srcDir new File(source, 'assets')
+    }
+    externalNativeBuild.ndkBuild.path = new File(source, 'jni/Android.mk')
+}
+
+rootProject.allprojects {
+    repositories.maven {
+        url = uri('https://jitpack.io')
+        content { includeModule 'com.github.cgutman', 'ShieldControllerExtensions' }
+    }
+}
+
+dependencies {
+    implementation 'com.squareup.okhttp3:okhttp:5.5.1'
+    implementation 'org.jmdns:jmdns:3.6.5'
+    implementation 'com.github.cgutman:ShieldControllerExtensions:1.0.1'
+}

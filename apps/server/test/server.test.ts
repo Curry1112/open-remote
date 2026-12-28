@@ -260,6 +260,36 @@ test('only requester, target owner or target device can end a session', async t 
   assert.equal((await f.app.inject({ method: 'POST', url: `/v1/sessions/${next.id}/end`, headers: headers(d.deviceToken) })).statusCode, 200);
 });
 
+test('only the owner can revoke an account, scoped to a single device and audit audience', async t => {
+  const f = await fixture(t);
+  const owner = await f.register('owner'), guest = await f.register('guest'), other = await f.register('other');
+  const first = await f.device(owner.token), second = await f.device(owner.token);
+  for (const host of [first, second]) {
+    await f.grant(owner.token, guest.token, host.device.id);
+    await f.grant(owner.token, other.token, host.device.id);
+  }
+  const remove = (token: string, id: string) => f.app.inject({
+    method: 'DELETE', url: `/v1/devices/${first.device.id}/access/${id}`, headers: headers(token),
+  });
+  assert.equal((await remove(guest.token, other.user.id)).statusCode, 404);
+  assert.equal((await remove(first.deviceToken, guest.user.id)).statusCode, 401);
+  assert.equal((await remove(owner.token, owner.user.id)).statusCode, 404);
+  assert.equal((await remove(owner.token, 'x'.repeat(65))).statusCode, 400);
+  assert.equal((await remove(owner.token, guest.user.id)).statusCode, 200);
+  assert.equal((await remove(owner.token, guest.user.id)).statusCode, 404);
+  await f.reopen();
+  const devices = async (token: string) => (await f.app.inject({ url: '/v1/devices', headers: headers(token) })).json().devices;
+  assert.deepEqual((await devices(guest.token)).map((d: { id: string }) => d.id), [second.device.id]);
+  const visible = await devices(other.token);
+  assert.equal(visible.length, 2);
+  assert.ok(visible.every((d: object) => !('sharedWith' in d)));
+  for (const actor of [owner, guest, other]) {
+    const events = (await f.app.inject({ url: '/v1/audit', headers: headers(actor.token) })).json().events;
+    const revoked = events.filter((e: { action: string }) => e.action === 'device.user_revoked');
+    assert.equal(revoked.length, actor === other ? 0 : 1);
+  }
+});
+
 test('revocation removes grants, invalidates unused codes and ends shared sessions', async t => {
   const f = await fixture(t); const owner = await f.register('owner'); const guest = await f.register('guest'); const carol = await f.register('carol');
   const d = await f.device(owner.token); await f.beat(d); await f.grant(owner.token, guest.token, d.device.id);

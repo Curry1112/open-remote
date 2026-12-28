@@ -84,7 +84,7 @@ async function start() {
   } catch(error) {
     mediaWarning=`随包 Moonlight 校验失败，已回退到外部组件：${error instanceof Error?error.message:'资源无效'}`;
   }
-  const userData=app.getPath('userData');
+  const programFiles=process.env.ProgramFiles??'C:\\Program Files';
   const hostRoot=join(app.isPackaged?process.resourcesPath:app.getAppPath(),'engines','host');
   const hostDigest=typeof __OPEN_REMOTE_HOST_MANIFEST_SHA256__==='string'?__OPEN_REMOTE_HOST_MANIFEST_SHA256__:'';
   const inspectComponents=async(config:LocalConfig)=>{
@@ -95,7 +95,7 @@ async function start() {
       hostWarning=`随包 Apollo 主机安装器校验失败：${error instanceof Error?error.message:'资源无效'}`;
     }
     let blockedReason:string|undefined;
-    const path=await installedHostPath(userData).catch(()=>{
+    const path=await installedHostPath(programFiles).catch(()=>{
       blockedReason='无法安全读取内置主机目录，请检查权限或链接路径。';
     });
     const result=await inspect(config,{bundledMoonlightPath,bundledMoonlightWarning:mediaWarning,
@@ -118,9 +118,9 @@ async function start() {
     host:{
       install:async()=>{
         const {installerPath}=await verifyBundledHost(hostRoot,hostDigest);
-        await installBundledHost(installerPath,userData,execute);
+        await installBundledHost(installerPath,programFiles,execute);
       },
-      uninstall:()=>uninstallBundledHost(userData,execute),
+      uninstall:()=>uninstallBundledHost(programFiles,execute),
     },
     launch:(file,args,options)=>{
     const child=spawn(file,args,{shell:false,windowsHide:true,stdio:'ignore',...(options?.cwd?{cwd:options.cwd}:{})});
@@ -168,6 +168,7 @@ async function start() {
   handle('installHost',()=>controller.installHost());handle('uninstallHost',()=>controller.uninstallHost());
   handle('share',value=>controller.share(id(value)));handle('claim',code=>controller.claim(code));
   handle('revoke',value=>controller.revoke(id(value)));handle('remove',value=>controller.remove(id(value)));
+  handle('revokeUser',(device,user)=>controller.revokeUser(id(device),id(user)));
   handle('request',value=>controller.request(id(value)));handle('decide',(value,approve)=>controller.decide(id(value),approve));
   handle('end',value=>controller.end(id(value)));
   handle('pair',value=>controller.pair(id(value)));handle('listApps',value=>controller.listApps(id(value)));

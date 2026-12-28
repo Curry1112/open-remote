@@ -115,6 +115,7 @@ export async function createApp(options: { databasePath: string; inviteCode: str
   const all = <T>(sql: string, ...values: DbValue[]) => db.prepare(sql).all(...values) as T[];
   const run = (sql: string, ...values: DbValue[]) => { db.prepare(sql).run(...values); };
   const streamProfiles = new Map<string, StreamProfile>();
+  const mediaSessions = new Set<string>();
   const clipboard = new Map<string, ClipboardEntry>();
   const files = new Map<string, FileEntry>();
   function transaction<T>(fn: () => T): T {
@@ -180,6 +181,7 @@ export async function createApp(options: { databasePath: string; inviteCode: str
   function setSessionStatus(s: SessionRow, status: SessionRow['status'], actor: Actor, action: string) {
     run('UPDATE sessions SET status = ?, updated_at = ? WHERE id = ?', status, now(), s.id);
     if (status !== 'approved') {
+      mediaSessions.delete(s.id);
       streamProfiles.delete(s.id);
       for (const message of clipboard.values()) if (message.sessionId === s.id) clipboard.delete(message.id);
       for (const transfer of files.values()) if (transfer.sessionId === s.id && activeFile(transfer)) setFileStatus(transfer, 'cancelled', actor, s);
@@ -204,18 +206,26 @@ export async function createApp(options: { databasePath: string; inviteCode: str
     if (device.id !== session.device_id) throw new ApiError(404, 'Session not found');
     return { type: 'device', id: device.id };
   }
-  function endDeviceSessions(deviceId: string, actor: Actor, sharedOnly: boolean) {
+  function endDeviceSessions(deviceId: string, actor: Actor, sharedOnly: boolean, requesterId?: string) {
     const rows = all<SessionRow>(`${sessionSelect} WHERE s.device_id = ? AND s.status IN ('pending','approved')${sharedOnly ? ' AND s.requester_id <> d.owner_id' : ''}`, deviceId);
-    for (const session of rows) setSessionStatus(session, 'ended', actor, 'session.ended');
+    for (const session of rows) {
+      if (requesterId === undefined || session.requester_id === requesterId) setSessionStatus(session, 'ended', actor, 'session.ended');
+    }
   }
   function owned(device: DeviceRow) { return device.network_generation !== null; }
-  function expireOwnedLease(deviceId: string) {
+  function expireDeviceLease(deviceId: string) {
     const device = get<DeviceRow>('SELECT * FROM devices WHERE id = ? AND deleted_at IS NULL', deviceId);
-    if (!device || !owned(device) || device.last_seen === null || now() - device.last_seen < HEARTBEAT_TTL) return;
+    if (!device || device.last_seen === null || now() - device.last_seen < HEARTBEAT_TTL) return;
     transaction(() => {
       const current = get<DeviceRow>('SELECT * FROM devices WHERE id = ? AND deleted_at IS NULL', deviceId);
-      if (!current || !owned(current) || current.last_seen === null || now() - current.last_seen < HEARTBEAT_TTL) return;
-      endDeviceSessions(deviceId, { type: 'system', id: 'server' }, false);
+      if (!current || current.last_seen === null || now() - current.last_seen < HEARTBEAT_TTL) return;
+      const actor = { type: 'system', id: 'server' } as const;
+      if (owned(current)) endDeviceSessions(deviceId, actor, false);
+      else {
+        // External clipboard-only sessions retain their existing offline grace period.
+        const approved = all<SessionRow>(`${sessionSelect} WHERE s.device_id = ? AND s.status = 'approved'`, deviceId);
+        for (const s of approved) if (mediaSessions.has(s.id)) setSessionStatus(s, 'ended', actor, 'session.ended');
+      }
       run('UPDATE devices SET last_seen = NULL WHERE id = ?', deviceId);
     });
   }
@@ -233,7 +243,7 @@ export async function createApp(options: { databasePath: string; inviteCode: str
     const from: ClipboardEntry['from'] | null = actor.type === 'user' && actor.id === session.requester_id ? 'requester'
       : actor.type === 'device' && actor.id === session.device_id ? 'host' : null;
     if (!from) throw new ApiError(404, 'Clipboard not found');
-    expireOwnedLease(session.device_id);
+    expireDeviceLease(session.device_id);
     session = sessionById(id);
     const device = get<DeviceRow>('SELECT * FROM devices WHERE id = ?', session.device_id)!;
     if (session.status !== 'approved' || device.deleted_at !== null || !deviceView(device).online) throw new ApiError(409, 'Session is unavailable');
@@ -247,7 +257,7 @@ export async function createApp(options: { databasePath: string; inviteCode: str
     let message = clipboard.get(id);
     if (!message || message.recipient.type !== actor.type || message.recipient.id !== actor.id) throw new ApiError(404, 'Clipboard not found');
     const session = get<SessionRow>(`${sessionSelect} WHERE s.id = ?`, message.sessionId);
-    if (session) expireOwnedLease(session.device_id);
+    if (session) expireDeviceLease(session.device_id);
     message = clipboard.get(id);
     if (!message || message.recipient.type !== actor.type || message.recipient.id !== actor.id) throw new ApiError(404, 'Clipboard not found');
     return { actor, message };
@@ -256,7 +266,7 @@ export async function createApp(options: { databasePath: string; inviteCode: str
     const sessionIds = new Set([...clipboard.values()].map(message => message.sessionId));
     for (const id of sessionIds) {
       const session = get<SessionRow>(`${sessionSelect} WHERE s.id = ?`, id);
-      if (session) expireOwnedLease(session.device_id);
+      if (session) expireDeviceLease(session.device_id);
     }
   }
   function clipboardView(message: ClipboardEntry) {
@@ -287,7 +297,7 @@ export async function createApp(options: { databasePath: string; inviteCode: str
     for (const transfer of files.values()) {
       if (!activeFile(transfer)) continue;
       const session = get<SessionRow>(`${sessionSelect} WHERE s.id = ?`, transfer.sessionId);
-      if (session) expireOwnedLease(session.device_id);
+      if (session) expireDeviceLease(session.device_id);
     }
     for (const transfer of files.values()) {
       if (transfer.expiresAt <= now()) { delete transfer.secret; files.delete(transfer.id); continue; }
@@ -306,7 +316,7 @@ export async function createApp(options: { databasePath: string; inviteCode: str
     const from: FileEntry['from'] | null = actor.type === 'user' && actor.id === session.requester_id ? 'requester'
       : actor.type === 'device' && actor.id === session.device_id ? 'host' : null;
     if (!from) throw new ApiError(404, 'File transfer not found');
-    expireOwnedLease(session.device_id);
+    expireDeviceLease(session.device_id);
     session = get<SessionRow>(`${sessionSelect} WHERE s.id = ?`, id)!;
     const device = get<DeviceRow>('SELECT * FROM devices WHERE id = ?', session.device_id)!;
     if (session.status !== 'approved' || device.deleted_at !== null || !deviceView(device).online) throw new ApiError(409, 'Session is unavailable');
@@ -340,10 +350,11 @@ export async function createApp(options: { databasePath: string; inviteCode: str
   }
 
   const app = Fastify({ trustProxy, bodyLimit: 16 * 1024, ajv: { customOptions: { removeAdditional: false, coerceTypes: false } } });
-  // Older servers kept active sessions when an external device changed its endpoint.
+  // A server restart loses live media checks. Never resume those approvals or a stale endpoint.
   app.addHook('onReady', async () => transaction(() => {
     const stale = all<SessionRow>(`${sessionSelect} WHERE s.status IN ('pending','approved')
-      AND (s.address <> d.address OR s.network <> d.network)`);
+      AND (s.address <> d.address OR s.network <> d.network OR
+        s.id IN (SELECT session_id FROM audit_events WHERE action = 'media.authorized'))`);
     for (const session of stale) setSessionStatus(session, 'ended', { type: 'system', id: 'server' }, 'session.ended');
   }));
   const clipboardCleanup = setInterval(() => { expireClipboard(); expireFiles(); }, 10_000);
@@ -404,14 +415,22 @@ export async function createApp(options: { databasePath: string; inviteCode: str
   });
   app.get('/v1/me', async request => ({ user: userView(requireUser(request)) }));
 
-  app.get('/v1/devices', async request => {
+  app.get('/v1/devices', async (request, reply) => {
     const user = requireUser(request);
+    reply.header('Cache-Control', 'no-store');
     const devices = all<DeviceRow>(`SELECT d.* FROM devices d WHERE d.deleted_at IS NULL AND
       (d.owner_id = ? OR EXISTS(SELECT 1 FROM device_access a WHERE a.device_id = d.id AND a.user_id = ?)) ORDER BY d.created_at, d.rowid`, user.id, user.id);
-    for (const device of devices) expireOwnedLease(device.id);
+    for (const device of devices) expireDeviceLease(device.id);
     const current = all<DeviceRow>(`SELECT d.* FROM devices d WHERE d.deleted_at IS NULL AND
       (d.owner_id = ? OR EXISTS(SELECT 1 FROM device_access a WHERE a.device_id = d.id AND a.user_id = ?)) ORDER BY d.created_at, d.rowid`, user.id, user.id);
-    return { devices: current.map(deviceView) };
+    const grants = all<{ device_id: string; id: string; username: string }>(`SELECT a.device_id, u.id, u.username FROM device_access a
+      JOIN devices d ON d.id = a.device_id JOIN users u ON u.id = a.user_id
+      WHERE d.owner_id = ? AND d.deleted_at IS NULL ORDER BY u.username`, user.id);
+    const byDevice = Map.groupBy(grants, grant => grant.device_id);
+    return { devices: current.map(device => {
+      const sharedWith = byDevice.get(device.id)?.map(({ id, username }) => ({ id, username }));
+      return { ...deviceView(device), ...(sharedWith && { sharedWith }) };
+    }) };
   });
   app.post<{ Body: DeviceInput }>('/v1/devices', { schema: { body: objectSchema(deviceProperties, ['name', 'platform', 'address', 'network']) } }, async (request, reply) => {
     const user = requireUser(request); const input = request.body;
@@ -453,7 +472,7 @@ export async function createApp(options: { databasePath: string; inviteCode: str
   });
   app.post<{ Params: Params }>('/v1/devices/:id/heartbeat', { schema: { params: idParams } }, async request => {
     const device = requireDevice(request, request.params.id); expirePending(); expireFiles();
-    expireOwnedLease(device.id);
+    expireDeviceLease(device.id);
     const current = get<DeviceRow>('SELECT * FROM devices WHERE id = ? AND deleted_at IS NULL', device.id)!;
     const body = (request.body ?? {}) as Record<string, unknown>;
     if (owned(current)) {
@@ -522,6 +541,21 @@ export async function createApp(options: { databasePath: string; inviteCode: str
       return { device: deviceView(device) };
     });
   });
+  app.delete<{ Params: Params & { userId: string } }>('/v1/devices/:id/access/:userId', {
+    schema: { params: objectSchema({ id: idParams.properties.id, userId: idParams.properties.id }, ['id', 'userId']) },
+  }, async request => {
+    const { user, device } = ownerDevice(request, request.params.id);
+    const { userId } = request.params;
+    transaction(() => {
+      const removed = get('DELETE FROM device_access WHERE device_id = ? AND user_id = ? RETURNING user_id', device.id, userId);
+      if (!removed) throw new ApiError(404, 'Device access not found');
+      endDeviceSessions(device.id, userActor(user.id), true, userId);
+      // Outstanding codes have no recipient and could restore the revoked access.
+      run('DELETE FROM share_codes WHERE device_id = ?', device.id);
+      audit('device.user_revoked', userActor(user.id), [user.id, userId], device.id);
+    });
+    return { ok: true };
+  });
   app.delete<{ Params: Params }>('/v1/devices/:id/access', { schema: { params: idParams } }, async request => {
     const { user, device } = ownerDevice(request, request.params.id);
     transaction(() => {
@@ -535,9 +569,9 @@ export async function createApp(options: { databasePath: string; inviteCode: str
 
   app.get('/v1/sessions', async request => {
     const user = requireUser(request); expirePending();
-    const ownedIds = all<{ id: string }>(`SELECT DISTINCT d.id FROM devices d LEFT JOIN sessions s ON s.device_id = d.id
-      WHERE d.deleted_at IS NULL AND d.network_generation IS NOT NULL AND (d.owner_id = ? OR s.requester_id = ?)`, user.id, user.id);
-    for (const device of ownedIds) expireOwnedLease(device.id);
+    const visibleIds = all<{ id: string }>(`SELECT DISTINCT d.id FROM devices d LEFT JOIN sessions s ON s.device_id = d.id
+      WHERE d.deleted_at IS NULL AND (d.owner_id = ? OR s.requester_id = ?)`, user.id, user.id);
+    for (const device of visibleIds) expireDeviceLease(device.id);
     return { sessions: all<SessionRow>(`${sessionSelect} WHERE s.requester_id = ? OR d.owner_id = ? ORDER BY s.created_at DESC, s.rowid DESC`, user.id, user.id).map(s => sessionView(s, user.id)) };
   });
   app.post<{ Body: { deviceId: string } }>('/v1/sessions', {
@@ -548,7 +582,7 @@ export async function createApp(options: { databasePath: string; inviteCode: str
     let device = get<DeviceRow>(`SELECT d.* FROM devices d WHERE d.id = ? AND d.deleted_at IS NULL AND
       (d.owner_id = ? OR EXISTS(SELECT 1 FROM device_access a WHERE a.device_id = d.id AND a.user_id = ?))`, request.body.deviceId, user.id, user.id);
     if (!device) throw new ApiError(404, 'Device not found');
-    expireOwnedLease(device.id);
+    expireDeviceLease(device.id);
     device = get<DeviceRow>('SELECT * FROM devices WHERE id = ? AND deleted_at IS NULL', device.id)!;
     if (!deviceView(device).online) throw new ApiError(409, 'Device is offline');
     const id = randomUUID();
@@ -563,7 +597,7 @@ export async function createApp(options: { databasePath: string; inviteCode: str
     schema: { params: idParams, body: objectSchema({ approve: { type: 'boolean' } }, ['approve']) },
   }, async request => {
     expirePending(); let session = sessionById(request.params.id); const target = get<DeviceRow>('SELECT * FROM devices WHERE id = ?', session.device_id);
-    if (target) expireOwnedLease(target.id);
+    if (target) expireDeviceLease(target.id);
     session = sessionById(request.params.id); const actor = sessionActor(request, session, false);
     if (session.status !== 'pending') throw new ApiError(409, 'Session is no longer pending');
     if (request.body.approve && target) {
@@ -574,18 +608,31 @@ export async function createApp(options: { databasePath: string; inviteCode: str
     transaction(() => setSessionStatus(session, status, actor, `session.${status}`));
     return { session: sessionView(sessionById(session.id)) };
   });
-  app.post<{ Params: Params; Body: { profile: unknown } }>('/v1/sessions/:id/stream-profile', {
-    bodyLimit: 2048, schema: { params: idParams, body: objectSchema({ profile: { type: 'object' } }, ['profile']) },
-  }, async request => {
+  function mediaSession(request: FastifyRequest<{ Params: Params }>) {
     const user = requireUser(request);
     const initial = sessionById(request.params.id);
     if (user.id !== initial.requester_id) throw new ApiError(404, 'Session not found');
-    expireOwnedLease(initial.device_id);
+    expireDeviceLease(initial.device_id);
     const session = sessionById(initial.id);
     const device = get<DeviceRow>('SELECT * FROM devices WHERE id = ? AND deleted_at IS NULL', session.device_id);
     if (session.status !== 'approved' || !device || !deviceView(device).online || session.address !== device.address || session.network !== device.network) {
       throw new ApiError(409, 'Session is unavailable');
     }
+    return { user, session };
+  }
+  app.get<{ Params: Params }>('/v1/sessions/:id/media', { schema: { params: idParams } }, async (request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const { user, session } = mediaSession(request);
+    if (!mediaSessions.has(session.id)) {
+      transaction(() => audit('media.authorized', userActor(user.id), [user.id, session.owner_id], session.device_id, session.id));
+      mediaSessions.add(session.id);
+    }
+    return { deviceId: session.device_id, address: session.address, network: session.network };
+  });
+  app.post<{ Params: Params; Body: { profile: unknown } }>('/v1/sessions/:id/stream-profile', {
+    bodyLimit: 2048, schema: { params: idParams, body: objectSchema({ profile: { type: 'object' } }, ['profile']) },
+  }, async request => {
+    const { user, session } = mediaSession(request);
     let profile: StreamProfile;
     try { profile = validateProfile(request.body.profile); }
     catch { throw new ApiError(400, 'Invalid stream profile'); }

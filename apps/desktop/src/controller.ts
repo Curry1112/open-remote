@@ -44,6 +44,7 @@ export class Controller {
   private lastHeartbeat=0;
   private refreshing:Promise<void>|null=null;
   private networkRun:NetworkRun|null=null;
+  private autoJoinPending=false;
   private networkUpdates:Promise<void>=Promise.resolve();
   private networkState:LocalState['networkState']={status:'idle',address:null,generation:null,sequence:0,error:null};
   constructor(private options:Options) {}
@@ -51,17 +52,28 @@ export class Controller {
   async initialize():Promise<void> {
     this.saved=await this.options.store.load();
     this.diagnostics=await this.options.inspect(this.saved.config);
-    await this.refresh(true);
+    await this.refreshAndJoin();
+  }
+  private refreshAndJoin():Promise<LocalState> {
+    this.autoJoinPending=this.saved.config.networkMode==='owned'&&!this.saved.ownedDeviceRemoved;
+    return this.refresh(true);
+  }
+  private async clearRegistration():Promise<void> {
+    this.autoJoinPending=false;
+    if(this.saved.config.networkMode==='owned')this.saved.ownedDeviceRemoved=true;
+    this.saved.deviceId=null;this.saved.deviceToken=null;this.saved.deviceOwnerId=null;this.incoming=[];
+    await this.options.store.save(this.saved);
   }
   private endedLocally(id:string):boolean {
     return id!==this.activeSessionId&&!!this.saved.consumedSessions?.some(record=>record.sessionId===id&&
       record.serverUrl===this.saved.config.serverUrl&&record.userId===this.saved.user?.id);
   }
   snapshot():LocalState {
+    const removed=this.saved.ownedDeviceRemoved&&['idle','stopped'].includes(this.networkState.status);
     return structuredClone({config:this.saved.config,user:this.saved.user,deviceId:this.saved.deviceId,
       devices:this.devices,sessions:this.sessions,incoming:this.incoming,clipboard:this.clipboard,diagnostics:this.diagnostics,
       filesAvailable:this.filesAvailable,files:this.files,fileTask:this.fileJob?.view??null,
-      operation:this.operation,networkState:this.networkState,lastError:this.lastError??(this.sessions.some(session=>this.endedLocally(session.id))
+      operation:this.operation,networkState:removed?{...this.networkState,error:'本机已被移除，请手动加入专用网络以重新登记。'}:this.networkState,lastError:this.lastError??(this.sessions.some(session=>this.endedLocally(session.id))
         ?'本机会话已结束，服务器状态尚未同步。重新申请连接可重试结束旧会话。':this.fileNotice),connected:this.connected});
   }
   private async api<T>(path:string,method='GET',body?:unknown,device=false,tokenOverride?:string,signal?:AbortSignal):Promise<T> {
@@ -81,6 +93,10 @@ export class Controller {
       this.refreshing=this.sync(forceHeartbeat).finally(()=>{this.refreshing=null;});
     }
     await this.refreshing;
+    if(this.autoJoinPending&&this.connected){
+      this.autoJoinPending=false;
+      if(this.options.network&&!this.networkRun&&!this.networkState.error?.includes('清理未确认'))return this.joinNetwork();
+    }
     return this.snapshot();
   }
   private async sync(forceHeartbeat:boolean):Promise<void> {
@@ -105,8 +121,7 @@ export class Controller {
             this.networkRun.abort.abort();
           }
           if(error instanceof ApiFailure&&error.status===401) {
-            this.saved.deviceId=null;this.saved.deviceToken=null;this.saved.deviceOwnerId=null;this.incoming=[];
-            await this.options.store.save(this.saved);
+            await this.clearRegistration();
             this.lastError='本机设备授权已失效，请重新登记。';
           } else throw error;
         }
@@ -121,8 +136,7 @@ export class Controller {
             if(!this.networkState.error?.includes('清理未确认'))this.networkState={...this.networkState,status:'failed',address:null,error:'本机设备已被移除，请重新加入专用网络。'};
             this.networkRun.abort.abort();
           }
-          this.saved.deviceId=null;this.saved.deviceToken=null;this.saved.deviceOwnerId=null;this.incoming=[];
-          await this.options.store.save(this.saved);
+          await this.clearRegistration();
         }
       }
       const [{devices},{sessions},userInbox,deviceInbox,userFiles,deviceFiles]=await Promise.all([
@@ -179,9 +193,13 @@ export class Controller {
       if(config.networkMode==='external')validateAddress(config.address);
       await this.api(`/devices/${encodeURIComponent(this.saved.deviceId)}`,'PATCH',config.networkMode==='owned'?{name:config.deviceName}:{name:config.deviceName,address:config.address,network:config.network});
     }
+    const enableNetwork=config.networkMode==='owned'&&this.saved.config.networkMode!=='owned';
+    if(config.networkMode==='external'){
+      this.autoJoinPending=false;delete this.saved.ownedDeviceRemoved;
+    }
     this.saved.config=config;
     await this.options.store.save(this.saved);
-    return this.refresh(true);
+    return enableNetwork?this.refreshAndJoin():this.refresh(true);
   }
   async setComponent(id:'moonlight'|'sunshine'|'easytier'|'tailscale',path:string):Promise<LocalState> {
     this.saved.config[`${id}Path`]=path;
@@ -199,7 +217,7 @@ export class Controller {
     }
     this.saved.token=result.token;this.saved.user=result.user;this.lastError=null;
     await this.options.store.save(this.saved);
-    return this.refresh(true);
+    return this.refreshAndJoin();
   }
   async logout():Promise<LocalState> {
     await this.shutdown();
@@ -230,10 +248,15 @@ export class Controller {
     return this.refresh();
   }
   async revoke(id:string):Promise<LocalState> {await this.api(`/devices/${encodeURIComponent(id)}/access`,'DELETE');return this.refresh(true);}
+  async revokeUser(deviceId:string,userId:string):Promise<LocalState> {
+    if(!this.devices.some(d=>d.id===deviceId&&d.ownerId===this.saved.user?.id&&d.sharedWith?.some(u=>u.id===userId)))throw new Error('未找到该设备的共享账号，请刷新后重试。');
+    await this.api(`/devices/${encodeURIComponent(deviceId)}/access/${encodeURIComponent(userId)}`,'DELETE');
+    return this.refresh(true);
+  }
   async remove(id:string):Promise<LocalState> {
     if(this.saved.deviceId===id&&this.networkRun)await this.leaveNetwork();
     await this.api(`/devices/${encodeURIComponent(id)}`,'DELETE');
-    if(this.saved.deviceId===id){this.saved.deviceId=null;this.saved.deviceToken=null;this.saved.deviceOwnerId=null;this.incoming=[];await this.options.store.save(this.saved);}
+    if(this.saved.deviceId===id)await this.clearRegistration();
     return this.refresh(true);
   }
   async request(id:string):Promise<LocalState> {
@@ -251,10 +274,23 @@ export class Controller {
     const device=this.devices.find(d=>d.id===id);
     const session=this.sessions.find(s=>s.deviceId===id&&s.requesterId===this.saved.user?.id&&s.status==='approved');
     if(!this.connected||!device||!session)throw new Error('请先申请连接，并等待被控端批准。');
+    if(this.saved.config.networkMode==='owned'&&(!this.networkRun||this.networkState.status!=='ready'||!this.networkState.address||
+      !this.devices.some(d=>d.id===this.saved.deviceId&&d.online&&d.address===this.networkState.address&&d.networkGeneration===this.networkState.generation))){
+      throw new Error('本机专用网络尚未就绪，请等待地址登记完成。');
+    }
     if(!device.online)throw new Error('被控设备离线');
     if(!matchesEndpoint(session,device))throw new Error('会话地址已失效，请重新申请连接。');
     validateAddress(device.address);
     return {device,session};
+  }
+  private async checkMedia(session:Session):Promise<void> {
+    const endpoint=await this.api<Pick<Device,'address'|'network'> & {deviceId:string}>(`/sessions/${encodeURIComponent(session.id)}/media`).catch(error=>{
+      if(error instanceof ApiFailure&&[401,404,409].includes(error.status))throw new Error('媒体授权已失效，请重新申请连接。');
+      throw error;
+    });
+    if(endpoint.deviceId!==session.deviceId||endpoint.address!==session.address||endpoint.network!==session.network||
+      !this.connected||!this.sessions.some(s=>s.id===session.id&&s.status==='approved')||
+      (this.saved.config.networkMode==='owned'&&this.networkState.status!=='ready'))throw new Error('媒体授权已失效，请重新申请连接。');
   }
   private moonlight():string {
     const component=this.diagnostics.components.find(c=>c.id==='moonlight'&&c.installed);
@@ -268,8 +304,9 @@ export class Controller {
     return {cwd:await prepareMoonlightProfile(this.options.userDataRoot,this.saved.config.serverUrl,this.saved.user.id)};
   }
   async listApps(id:string):Promise<string[]> {
-    const {device}=await this.approved(id);
+    const {device,session}=await this.approved(id);
     const file=this.moonlight(),args=moonlightArgs('list',device.address),options=await this.moonlightOptions();
+    await this.checkMedia(session);
     const output=options?await this.options.execute(file,args,20_000,options):await this.options.execute(file,args,20_000);
     return output.split(/\r?\n/).filter(line=>line.trim().length>0);
   }
@@ -293,6 +330,7 @@ export class Controller {
     let child:EngineProcess;
     try {
       await this.options.store.save(this.saved);
+      await this.checkMedia(session);
       if(this.saved.config.serverUrl!==record.serverUrl||this.saved.user?.id!==record.userId||!this.connected||this.activeSessionId!==session.id||
         !this.sessions.some(item=>item.id===session.id&&item.status==='approved')||!this.devices.some(item=>matchesEndpoint(session,item))) {
         throw new Error('会话批准已失效，请重新申请连接。');
@@ -463,6 +501,7 @@ export class Controller {
     if(!this.options.network)throw new Error('当前系统没有可用的网络组件。');
     if(this.networkRun)throw new Error('请先退出当前专用网络。');
     if(this.networkState.error?.includes('清理未确认'))throw new Error(this.networkState.error);
+    this.autoJoinPending=false;
     const run:NetworkRun={abort:new AbortController(),done:Promise.resolve(),revision:0,generation:null,sequence:0,closed:false,announced:false};
     this.networkRun=run;this.networkState={status:'joining',address:null,generation:null,sequence:0,error:null};
     run.done=this.startNetwork(run);
@@ -512,6 +551,7 @@ export class Controller {
           name:this.saved.config.deviceName,address,network:'easytier',networkMode:'owned',platform:platform(),
         });
         this.saved.deviceId=device.id;this.saved.deviceToken=deviceToken;this.saved.deviceOwnerId=device.ownerId;
+        delete this.saved.ownedDeviceRemoved;
         run.generation=device.networkGeneration;run.sequence=0;this.networkVersion(run);
         await this.options.store.save(this.saved);
       }
@@ -547,6 +587,7 @@ export class Controller {
     }
   }
   async leaveNetwork():Promise<LocalState> {
+    this.autoJoinPending=false;
     const run=this.networkRun;
     if(!run)return this.snapshot();
     this.invalidateNetworkMedia();this.networkState={...this.networkState,status:this.networkState.status==='failed'?'failed':'leaving',address:null};run.abort.abort();
@@ -562,7 +603,7 @@ export class Controller {
     const state=await this.diagnose(),host=state.diagnostics.host;
     if(host?.blockedReason)throw new Error(host.blockedReason);
     if(!host?.installerPath)throw new Error('随包 Apollo 主机安装器校验失败，请重新安装完整版本。');
-    if(host.installed===(action==='install'))return state;
+    if(!host.installed&&action==='uninstall')return state;
     try {await engine[action]();}
     catch(error){
       // NSIS can change files before failing. Preserve the original error if inspection also fails.

@@ -50,6 +50,19 @@ func TestJoinPolicy(t *testing.T) {
 			t.Fatal("invalid material accepted or leaked")
 		}
 	})
+	t.Run("both-private-peers-reach-core-for-direct-and-relayed-paths", func(t *testing.T) {
+		material := testJoinMaterial()
+		material.bootstrapPeers = []string{"udp://direct.example.test:11010", "tcp://relay.example.test:11010"}
+		config, err := joinCoreConfig(material, "01234567-89ab-4def-8123-456789abcdef")
+		if err != nil || bytes.Count(config, []byte("[[peer]]")) != 2 {
+			t.Fatal("missing bootstrap peers")
+		}
+		for _, peer := range material.bootstrapPeers {
+			if !bytes.Contains(config, []byte("uri = \""+peer+"\"")) {
+				t.Fatal("bootstrap peer lost")
+			}
+		}
+	})
 	t.Run("core-environment-is-a-small-allowlist", func(t *testing.T) {
 		got := joinCoreEnvironment([]string{"PATH=evil", "ET_NETWORK_SECRET=private-marker", "et_flags=evil", "RUST_LOG=debug", "RUST_BACKTRACE=full", "EASYTIER_LOG=trace", "SystemRoot=C:\\Windows", "WINDIR=C:\\Windows", "TEMP=evil", "ComSpec=evil"})
 		if !reflect.DeepEqual(got, []string{"SystemRoot=C:\\Windows", "WINDIR=C:\\Windows"}) {

@@ -8,6 +8,7 @@ const api:DesktopApi={
   joinNetwork:()=>invoke('joinNetwork'),leaveNetwork:()=>invoke('leaveNetwork'),
   installHost:()=>invoke('installHost'),uninstallHost:()=>invoke('uninstallHost'),
   revoke:id=>invoke('revoke',id),remove:id=>invoke('remove',id),request:id=>invoke('request',id),
+  revokeUser:(device,user)=>invoke('revokeUser',device,user),
   decide:(id,approve)=>invoke('decide',id,approve),end:id=>invoke('end',id),
   pair:id=>invoke('pair',id),listApps:id=>invoke('listApps',id),
   stream:(id,mobile)=>invoke('stream',id,mobile),stop:()=>invoke('stop'),diagnose:()=>invoke('diagnose'),

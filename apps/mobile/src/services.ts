@@ -6,12 +6,17 @@ import { Linking, Platform } from 'react-native';
 import { createManagementClient, type ManagementClient } from '@open-remote/core/management';
 import { createCredentialStore, createStreamProfileStore, type CredentialStore, type StreamProfileStore } from './credentials';
 
+export type PlayerSession = {
+  serverUrl: string; token: string; userId: string; sessionId: string;
+  deviceId: string; address: string; network: string;
+};
+
 export interface MobileServices {
   credentials: CredentialStore;
   streamProfile: StreamProfileStore;
   createClient(options: { serverUrl: string; token?: string }): ManagementClient;
   copyAddress(address: string): Promise<void>;
-  openPlayer(name: string, app: string, url: string): Promise<boolean>;
+  openPlayer(app: string, url: string, session: PlayerSession): Promise<boolean>;
   openMoonlight(name: string, app: string): Promise<boolean>;
   allowLocalHttp?: boolean;
 }
@@ -22,11 +27,11 @@ export const defaultServices: MobileServices = {
   streamProfile: createStreamProfileStore(SecureStore),
   createClient: options => createManagementClient({ ...options, allowLocalHttp, fetch: expoFetch }),
   copyAddress: async address => { await Clipboard.setStringAsync(address); },
-  openPlayer: async (name, app, url) => {
+  openPlayer: async (app, url, session) => {
     try {
       if (Platform.OS === 'android') {
-        const launcher = requireOptionalNativeModule<{ openPlayer(name: string, app: string, url: string): Promise<boolean> }>('MoonlightLauncher');
-        return launcher ? await launcher.openPlayer(name, app, url) : false;
+        const launcher = requireOptionalNativeModule<{ openPlayer(app: string, url: string, session: PlayerSession): Promise<boolean> }>('MoonlightLauncher');
+        return launcher ? await launcher.openPlayer(app, url, session) : false;
       }
       await Linking.openURL(url);
       return true;

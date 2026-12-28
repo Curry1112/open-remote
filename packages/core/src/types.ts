@@ -4,6 +4,7 @@ export interface Device {
   id: string; name: string; platform: string; address: string; network: Network;
   ownerId: string; online: boolean; lastSeen: string | null; createdAt: string;
   networkGeneration: number | null; networkSequence: number;
+  sharedWith?: User[];
 }
 export interface Session {
   id: string; deviceId: string; deviceName: string; address: string; network: Network;
@@ -29,6 +30,7 @@ export interface ComponentStatus {
 }
 export interface HostStatus {
   installed: boolean; path: string; installerPath: string; source: 'bundled'; running?: boolean;
+  service?: 'running' | 'stopped' | 'missing' | 'conflict' | 'unknown';
   blockedReason?: string;
 }
 export interface Peer {
@@ -80,6 +82,7 @@ export interface DesktopApi {
   share(deviceId: string): Promise<{code: string; expiresAt: string}>;
   claim(code: string): Promise<LocalState>;
   revoke(deviceId: string): Promise<LocalState>;
+  revokeUser(deviceId: string, userId: string): Promise<LocalState>;
   remove(deviceId: string): Promise<LocalState>;
   request(deviceId: string): Promise<LocalState>;
   decide(sessionId: string, approve: boolean): Promise<LocalState>;

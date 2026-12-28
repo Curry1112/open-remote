@@ -161,3 +161,34 @@ test('stream settings are private to the approved requester and validated by the
   await owner.api.end(id);
   assert.equal((await guest.api.sessions())[0].streamProfile, undefined);
 });
+
+test('media checks bind each requester to one live approval and never revive it after offline or revoke', async t => {
+  const f = await fixture(t);
+  const owner = await f.account('owner'), guest = await f.account('guest'), other = await f.account('other');
+  const { device, deviceToken } = await f.host(owner.token);
+  const check = (id: string, token: string) => f.app.inject({ url: '/v1/sessions/' + id + '/media', headers: auth(token) });
+  await guest.api.claim((await owner.api.share(device.id)).code);
+  await other.api.claim((await owner.api.share(device.id)).code);
+  const a = await guest.api.request(device.id), b = await other.api.request(device.id);
+  assert.equal((await check(a.id, guest.token)).statusCode, 409);
+  await owner.api.decide(a.id, true);
+  await owner.api.decide(b.id, true);
+  for (const token of [owner.token, other.token]) assert.equal((await check(a.id, token)).statusCode, 404);
+  assert.equal((await check(a.id, deviceToken)).statusCode, 401);
+  const live = await check(a.id, guest.token);
+  assert.equal(live.statusCode, 200);
+  assert.equal(live.headers['cache-control'], 'no-store');
+  assert.deepEqual(live.json(), { deviceId: device.id, address: a.address, network: a.network });
+  await owner.api.end(a.id);
+  assert.equal((await check(a.id, guest.token)).statusCode, 409);
+  assert.equal((await check(b.id, other.token)).statusCode, 200);
+  f.advance(45_000);
+  await f.app.inject({ method: 'POST', url: '/v1/devices/' + device.id + '/heartbeat', headers: auth(deviceToken) });
+  assert.equal((await check(b.id, other.token)).statusCode, 409);
+  const fresh = await other.api.request(device.id);
+  await owner.api.decide(fresh.id, true);
+  assert.equal((await check(b.id, other.token)).statusCode, 409);
+  assert.equal((await check(fresh.id, other.token)).statusCode, 200);
+  await other.api.logout();
+  assert.equal((await check(fresh.id, other.token)).statusCode, 401);
+});

@@ -3,13 +3,14 @@ import {promisify} from 'node:util';
 import {access,lstat} from 'node:fs/promises';
 import {basename,dirname,join,relative} from 'node:path';
 import {parseEasyTier,parseTailscale} from '@open-remote/core';
-import type {ComponentStatus,Diagnostics,LocalConfig} from '@open-remote/core';
+import type {ComponentStatus,Diagnostics,HostStatus,LocalConfig} from '@open-remote/core';
+import {hostServicesQuery,hostServiceState} from './host-engine.ts';
 
 const exec=promisify(execFile);
-export interface ProcessOptions {cwd?:string;windowsVerbatimArguments?:boolean}
+export interface ProcessOptions {cwd?:string}
 export async function execute(file:string,args:string[],timeout=10_000,options?:ProcessOptions):Promise<string> {
   const result=await exec(file,args,{windowsHide:true,timeout,maxBuffer:2*1024*1024,encoding:'utf8',
-    cwd:options?.cwd,windowsVerbatimArguments:options?.windowsVerbatimArguments});
+    cwd:options?.cwd});
   return result.stdout;
 }
 
@@ -26,18 +27,25 @@ export async function inspect(config:LocalConfig,options:{bundledMoonlightPath?:
   if(options.bundledHostWarning)warnings.push(options.bundledHostWarning);
   let processes: {Name:string;ExecutablePath:string|null}[]=[];
   let processesKnown=false;
+  let service:HostStatus['service'];
+  const hostPath=options.bundledHostPath && await lstat(options.bundledHostPath).then(info=>info.isFile(),()=>false)
+    ?options.bundledHostPath:'';
   if (process.platform==='win32') {
     try {
       const result=await execute('powershell.exe',['-NoProfile','-NonInteractive','-Command',
-        "$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); Get-CimInstance Win32_Process -Filter \"Name='sunshine.exe' OR Name='moonlight.exe' OR Name='easytier-core.exe' OR Name='tailscaled.exe'\" | Select-Object Name,ExecutablePath | ConvertTo-Json -Compress"]);
-      const parsed=result.trim()?JSON.parse(result):[];
-      processes=Array.isArray(parsed)?parsed:[parsed];
+        `$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
+        @{
+          processes=@(Get-CimInstance Win32_Process -Filter "Name='sunshine.exe' OR Name='moonlight.exe' OR Name='easytier-core.exe' OR Name='tailscaled.exe'" | Select-Object Name,ExecutablePath)
+          services=@(${hostPath?hostServicesQuery:''})
+        } | ConvertTo-Json -Depth 3 -Compress`]);
+      const parsed=JSON.parse(result);
+      if(!Array.isArray(parsed.processes)||!Array.isArray(parsed.services))throw new Error();
+      if(hostPath)service=hostServiceState(dirname(hostPath),parsed.services);
+      processes=parsed.processes;
       processesKnown=true;
     } catch {warnings.push('无法读取系统进程；组件是否运行将显示未知。');}
   }
   const pf=process.env.ProgramFiles??'C:\\Program Files';
-  const hostPath=options.bundledHostPath && await lstat(options.bundledHostPath).then(info=>info.isFile(),()=>false)
-    ?options.bundledHostPath:'';
   const isBundledHost=(path:string)=>Boolean(hostPath)&&relative(hostPath,path)==='';
   const candidates:Record<ComponentStatus['id'],string[]>={
     moonlight:[join(pf,'Moonlight Game Streaming','Moonlight.exe'),join(pf,'Moonlight','Moonlight.exe')],
@@ -95,7 +103,7 @@ export async function inspect(config:LocalConfig,options:{bundledMoonlightPath?:
   }
   return {components,peers,warnings,host:{
     installed:Boolean(hostPath),path:hostPath,installerPath:options.bundledHostInstallerPath??'',
-    source:'bundled',running:runningHost(hostPath),
+    source:'bundled',running:runningHost(hostPath),service,
     blockedReason:external?'检测到外部 Apollo / Sunshine。为保留现有服务，已停用内置主机安装和卸载。':undefined,
   }};
 }
