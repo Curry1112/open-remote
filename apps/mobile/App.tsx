@@ -1,9 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, AppState, Dimensions, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { matchesEndpoint, normalizeServiceUrl, type ManagementClient, type ManagementDevice, type Session, type User } from '@open-remote/core/management';
 import { defaultServices, type MobileServices } from './src/services';
-import { defaultStreamProfile, profileSummary, validateStreamProfile, type StreamProfile } from './src/stream-profile';
+import { defaultStreamProfile, highFrameRatePresets, playerUrl, profileSummary, validateStreamProfile, type StreamProfile } from './src/stream-profile';
 
 type Account = { client: ManagementClient; user: User; serverUrl: string };
 type Share = { deviceId: string; code: string; expiresAt: string };
@@ -70,7 +70,9 @@ export default function App({ services = defaultServices }: { services?: MobileS
   const accountRef = useRef<Account | null>(null);
   const storageQueue = useRef<Promise<unknown>>(Promise.resolve());
   const { width, height } = useWindowDimensions();
-  const tablet = width >= 700;
+  const wide = width >= 700;
+  const screen = Dimensions.get('screen');
+  const tablet = Platform.OS === 'ios' ? Platform.isPad : Math.min(screen.width, screen.height) >= 600;
   const landscape = width > height;
   const current = (generation: number) => live.current && epoch.current === generation;
   function queueStorage<T>(operation: () => Promise<T>): Promise<T> {
@@ -196,7 +198,7 @@ export default function App({ services = defaultServices }: { services?: MobileS
     catch { if (current(generation)) setError('安全存储不可用，串流偏好未保存。'); return; }
     if (!current(generation)) return;
     setProfile(next); setProfileDraft(next); setBitrate(String(next.bitrate));
-    setNotice('本机串流偏好已保存。可在已批准的会话中发送给 Windows 控制端。');
+    setNotice('本机串流偏好已保存。可在已批准的会话中启动配套播放器或发送给 Windows 控制端。');
   }
   function changeProfile<K extends keyof StreamProfile>(key: K, value: StreamProfile[K]) {
     editedProfile.current = true;
@@ -205,7 +207,7 @@ export default function App({ services = defaultServices }: { services?: MobileS
   function updateSession(value: Session) {
     setSessions(previous => [value, ...previous.filter(item => item.id !== value.id)]);
   }
-  function connect(session: Session, action: 'copy' | 'stream' | 'send') {
+  function connect(session: Session, action: 'copy' | 'stream' | 'player' | 'send') {
     return run('核对连接授权', async (client, generation) => {
       async function authorized() {
         const { nextDevices, nextSessions } = await load(generation, client);
@@ -230,6 +232,14 @@ export default function App({ services = defaultServices }: { services?: MobileS
       if (action === 'copy') { setNotice('已复制会话绑定地址。'); return; }
       if (!await authorized()) return;
       const name = pairedHost.sessionId === session.id ? pairedHost.name : '';
+      if (action === 'player') {
+        const opened = await services.openPlayer(name, profile.app, playerUrl(profile));
+        if (!current(generation)) return;
+        if (!opened) setError('地址已复制。无法打开 Open Remote Player，请安装配套播放器，或使用 Moonlight 手动设置画质。');
+        else if (Platform.OS === 'android' && !name.trim()) setNotice('已打开主机列表。配对后请返回填写主机名，再启动以应用画质。');
+        else setNotice('已请求使用保存的画质。请在播放器内核对主机和实际帧率。');
+        return;
+      }
       const opened = await services.openMoonlight(name, profile.app);
       if (current(generation)) setNotice(opened
         ? '地址已复制，已请求打开 Moonlight。请在播放器中核对主机、应用和画质。'
@@ -248,7 +258,7 @@ export default function App({ services = defaultServices }: { services?: MobileS
 
   const disabled = Boolean(busy);
   return <SafeAreaProvider><SafeAreaView style={styles.safeArea}><KeyboardAvoidingView style={styles.fill} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-    <ScrollView contentContainerStyle={[styles.page, tablet && styles.tabletPage]} keyboardShouldPersistTaps="handled">
+    <ScrollView contentContainerStyle={[styles.page, wide && styles.tabletPage]} keyboardShouldPersistTaps="handled">
       <View style={styles.brandRow}><View style={styles.brandMark}><Text style={styles.brandLetter}>O</Text></View><View style={styles.flex}><Text style={styles.brand}>Open Remote</Text><Text style={styles.eyebrow}>远程设备，随时连接</Text></View>
         {account && <Action id="refresh" label="刷新列表" text="刷新" onPress={() => run('刷新列表', (client, generation) => load(generation, client))} disabled={disabled} subtle compact />}</View>
       {account ? <View style={styles.accountRow}><View style={styles.flex}><Text style={styles.accountName}>{account.user.username}</Text><Text style={styles.origin} selectable>{account.serverUrl}</Text></View><Text style={styles.layoutHint}>{landscape ? '横屏' : '竖屏'}</Text><Action id="logout" label="退出登录" text="退出" onPress={logout} subtle compact /></View> : <View style={styles.authIntro}>
@@ -265,7 +275,7 @@ export default function App({ services = defaultServices }: { services?: MobileS
         <Action id="authenticate" label={mode === 'login' ? '登录' : '创建账号'} onPress={authenticate} disabled={disabled || !serverUrl.trim() || !username.trim() || !secret || mode === 'register' && !inviteCode.trim()} />
         <Action id="auth-mode" label={mode === 'login' ? '切换到注册' : '返回登录'} onPress={() => { setMode(mode === 'login' ? 'register' : 'login'); setInviteCode(''); setError(''); }} disabled={disabled} subtle />
         {error && <><Action id="restore" label="重试恢复登录" onPress={restore} disabled={disabled} subtle /><Action id="clear-login" label="清除本机登录" onPress={logout} disabled={disabled} subtle /></>}
-        <Text style={styles.footnote}>登录凭据仅保存在系统安全存储。串流由手机上的 Moonlight 完成。</Text>
+        <Text style={styles.footnote}>登录凭据仅保存在系统安全存储。串流需要 Open Remote Player 或 Moonlight。</Text>
       </View> : <>
         <View style={styles.tabs}>{(['devices', 'sessions', 'settings'] as const).map(value => <Pressable key={value} testID={`tab-${value}`} accessibilityRole="tab" accessibilityState={{ selected: tab === value, disabled }} accessibilityLabel={value === 'devices' ? '设备' : value === 'sessions' ? '会话' : '连接设置'} disabled={disabled} onPress={() => { setShare(null); setTab(value); }} style={[styles.tab, tab === value && styles.activeTab]}>
           <Text style={[styles.tabText, tab === value && styles.activeTabText]}>{value === 'devices' ? '设备' : value === 'sessions' ? '会话' : '连接设置'} {value !== 'settings' && <Text style={styles.count}>{value === 'devices' ? devices.length : sessions.length}</Text>}</Text>
@@ -273,9 +283,9 @@ export default function App({ services = defaultServices }: { services?: MobileS
         {tab === 'devices' ? <>
           <View style={styles.sectionHeading}><Text style={styles.sectionNumber}>我的设备</Text><Text style={styles.meta}>{devices.length} 台已授权</Text></View>
           {!devices.length && <View style={styles.empty}><Text style={styles.emptyTitle}>还没有设备</Text><Text style={styles.meta}>在桌面端添加主机，或输入所有者给你的分享码。</Text></View>}
-          <View style={tablet ? styles.cardsGrid : undefined}>{devices.map(device => {
+          <View style={wide ? styles.cardsGrid : undefined}>{devices.map(device => {
             const own = sessions.find(s => s.deviceId === device.id && s.requesterId === account.user.id && (s.status === 'approved' || s.status === 'pending'));
-            return <View key={device.id} style={[styles.card, tablet && styles.gridCard]}>
+            return <View key={device.id} style={[styles.card, wide && styles.gridCard]}>
             <View style={styles.cardHeading}><View accessible={false} importantForAccessibility="no-hide-descendants" style={[styles.deviceIcon, device.online !== true && styles.deviceIconOffline]}><View style={[styles.monitorScreen, device.online !== true && styles.monitorScreenOffline]} /><View style={[styles.monitorStand, device.online !== true && styles.monitorStandOffline]} /></View><View style={styles.flex}><Text style={styles.cardTitle}>{device.name}</Text><Text style={styles.meta}>{device.platform || '平台未知'} · {device.ownerId === account.user.id ? '我的设备' : '已授权'}</Text></View>
               <View style={[styles.status, device.online === true && styles.online]}><View style={[styles.statusDot, device.online === true && styles.onlineDot]} /><Text style={[styles.statusText, device.online === true && styles.onlineText]}>{device.online === true ? '在线' : device.online === false ? '离线' : '状态未知'}</Text></View></View>
             <View style={styles.addressBox}><Text style={styles.dataLabel}>当前地址 · {networkName(device.network)}</Text><Text style={styles.address} selectable>{device.address || '地址未知'}</Text></View>
@@ -315,6 +325,12 @@ export default function App({ services = defaultServices }: { services?: MobileS
                   onChangeText={name => setPairedHost({ sessionId: session.id, name })} />}
                 {pairedHost.sessionId === session.id && pairedHost.name.trim() !== '' &&
                   <Text style={styles.meta}>将按名称在「{pairedHost.name}」启动「{profile.app}」。请确认它对应 {session.address}，重名时请留空并手选主机。</Text>}
+                <Action id={`player-${session.id}`} label={`打开 Open Remote Player ${session.deviceName}`}
+                  text={Platform.OS === 'android' && !(pairedHost.sessionId === session.id && pairedHost.name.trim()) ? '打开配套播放器配对' : '按保存画质启动播放器'}
+                  disabled={disabled} onPress={() => connect(session, 'player')} />
+                <Text style={styles.meta}>{Platform.OS === 'android'
+                  ? 'Open Remote Player 需单独配对。配对后填写唯一主机名，再按保存画质启动。'
+                  : '在 Open Remote Player 确认本次画质，手动选择对应的主机和应用。'}</Text>
                 <View style={styles.sessionActions}>
                   <Action id={`copy-${session.id}`} label={`复制地址 ${session.deviceName}`} text="复制地址" disabled={disabled} subtle onPress={() => connect(session, 'copy')} />
                   <Action id={`stream-${session.id}`} label={`打开 Moonlight ${session.deviceName}`} text="打开 Moonlight" disabled={disabled} onPress={() => connect(session, 'stream')} />
@@ -328,11 +344,25 @@ export default function App({ services = defaultServices }: { services?: MobileS
               })} />}
             </View>;
           })}
-          <View style={styles.guide}><Text style={styles.sectionTitle}>继续在 Moonlight 中连接</Text><Text style={styles.guideText}>1. 首次连接请在 Moonlight 添加已批准的地址。{Platform.OS === 'android' ? '已配对时请核对主机名，填写后会尝试启动所选应用。' : ''}</Text><Text style={styles.guideText}>2. 按 Moonlight 提示在主机端完成 PIN 配对，再选择应用开始串流。</Text><Text style={styles.guideText}>3. 使用 EasyTier、Tailscale 或其他 VPN 地址时，手机须先具备可达该地址的 VPN 路由。</Text><Text style={styles.footnote}>手机画质需在 Moonlight 内手动设置。结束授权后请同时停止外部播放器。</Text></View>
+          <View style={styles.guide}><Text style={styles.sectionTitle}>继续在 Moonlight 中连接</Text><Text style={styles.guideText}>1. 首次连接请在 Moonlight 添加已批准的地址。{Platform.OS === 'android' ? '已配对时请核对主机名，填写后会尝试启动所选应用。' : ''}</Text><Text style={styles.guideText}>2. 按 Moonlight 提示在主机端完成 PIN 配对，再选择应用开始串流。</Text><Text style={styles.guideText}>3. 使用 EasyTier、Tailscale 或其他 VPN 地址时，手机须先具备可达该地址的 VPN 路由。</Text><Text style={styles.footnote}>官方 Moonlight 需手动设置画质。结束授权后请同时停止外部播放器。</Text></View>
         </> : <View style={styles.settingsCard}>
           <Text style={styles.sectionTitle}>移动端连接设置</Text>
           <Text style={styles.meta}>设置保存在本机。要在 Windows 控制端使用，请在已批准的会话中发送设置。</Text>
           <Field label="主机应用名称" value={profileDraft.app} onChangeText={value => changeProfile('app', value)} disabled={disabled} />
+          <Text style={styles.label}>高帧率预设 · 144 FPS</Text>
+          <View style={styles.optionGroup}>{highFrameRatePresets.map(preset => {
+            const selected = profileDraft.resolution === preset.resolution && profileDraft.fps === 144 && draftBitrate === preset.bitrate;
+            const label = preset.label + (preset.id === (tablet ? 'tablet' : 'phone') ? ' · 推荐' : '');
+            return <Pressable key={preset.id} testID={`preset-${preset.id}`} accessibilityRole="button" accessibilityLabel={label}
+              accessibilityState={{ selected, disabled }} disabled={disabled} onPress={() => {
+                editedProfile.current = true;
+                setProfileDraft(previous => ({ ...previous, resolution: preset.resolution, fps: 144 }));
+                setBitrate(String(preset.bitrate));
+              }} style={[styles.option, selected && styles.selectedOption]}>
+              <Text style={[styles.optionText, selected && styles.selectedOptionText]}>{label}</Text>
+            </Pressable>;
+          })}</View>
+          <Text style={styles.meta}>144 FPS 是串流目标。{Platform.OS === 'ios' ? 'iPhone 和 iPad 受屏幕上限和系统调度限制。' : '显示 144 Hz 需要屏幕和系统支持。'}实际收帧及显示数据见配套播放器。</Text>
           <Text style={styles.label}>分辨率</Text>
           <View style={styles.optionGroup}>{(['1280x720', '1920x1080', '2560x1440', '3840x2160'] as const).map(value => <Pressable key={value} testID={`resolution-${value}`} accessibilityRole="radio" accessibilityState={{ selected: profileDraft.resolution === value, disabled }} disabled={disabled} onPress={() => changeProfile('resolution', value)} style={[styles.option, profileDraft.resolution === value && styles.selectedOption]}><Text style={[styles.optionText, profileDraft.resolution === value && styles.selectedOptionText]}>{value.replace('x', ' × ')}</Text></Pressable>)}</View>
           <Text style={styles.label}>帧率</Text>
@@ -343,7 +373,7 @@ export default function App({ services = defaultServices }: { services?: MobileS
           <View style={styles.switchRow}><Text style={styles.label}>全屏启动</Text><Switch accessibilityLabel="全屏启动" value={profileDraft.fullscreen} onValueChange={value => changeProfile('fullscreen', value)} disabled={disabled} trackColor={{ false: '#d6deea', true: '#a9c8ff' }} thumbColor={profileDraft.fullscreen ? '#246be8' : '#ffffff'} /></View>
           <Text style={styles.profileSummary}>{Number.isInteger(draftBitrate) && draftBitrate >= 1 && draftBitrate <= 150 ? profileSummary({ ...profileDraft, bitrate: draftBitrate }) : '码率应为 1–150 Mbps 的整数。'}</Text>
           <Action id="save-stream-profile" label="保存串流设置" text="保存串流设置" onPress={() => run('保存串流设置', saveStreamProfile)} disabled={disabled} />
-          <Text style={styles.footnote}>手机和平板的画质请在 Moonlight 内设置。Windows 仅在本次启动时使用收到的参数，不会覆盖默认值。</Text>
+          <Text style={styles.footnote}>Open Remote Player 在下次启动时应用画质。官方 Moonlight 需手动设置。全屏开关仅适用于 Windows。</Text>
         </View>}
       </>}
       <Text style={styles.footer}>OPEN REMOTE · 设备在远方，控制在手边</Text>

@@ -51,6 +51,7 @@ function fixture(options: { saved?: boolean; user?: typeof owner } = {}) {
       async clear() { calls.push({ method: 'clearProfile' }); storedProfile = null; },
     },
     async copyAddress(value: string) { calls.push({ method: 'copy', args: value }); },
+    async openPlayer(...args: unknown[]) { calls.push({ method: 'openPlayer', args }); return true; },
     async openMoonlight(name: string, app: string) { calls.push({ method: 'openMoonlight', args: [name, app] }); return true; },
   };
   return { calls, client, services, setDevices(value: typeof devices) { devices = value; },
@@ -218,7 +219,7 @@ test('leaving the devices tab clears the visible share code', async () => {
 });
 
 import { defaultServices } from '../src/services';
-import { dimensions, Linking, Platform, nativeFetchCalls, nativeModules, setNativeFetchResponse } from './native-shim';
+import { dimensions, screen, Linking, Platform, nativeFetchCalls, nativeModules, setNativeFetchResponse } from './native-shim';
 test('default native services inject the Expo transport with redirects forbidden', async () => {
   const original = globalThis.fetch; let globalCalls = 0;
   const nativeUser = { id: 'owner', username: 'lin' };
@@ -303,11 +304,11 @@ test('unavailable Android and iOS launchers preserve the copied address and expl
 test('a host managing guest approvals cannot start or copy their streams', async () => {
   const f = fixture({ saved: true }); f.setSessions([session('guest', { status: 'approved' })]);
   const ui = await render(f); await press(ui, 'tab-sessions');
-  for (const id of ['stream-guest', 'copy-guest', 'send-profile-guest']) assert.equal(host(ui, 'Pressable', { testID: id }).length, 0);
+  for (const id of ['stream-guest', 'player-guest', 'copy-guest', 'send-profile-guest']) assert.equal(host(ui, 'Pressable', { testID: id }).length, 0);
   await press(ui, 'end-guest'); await dispose(ui);
 });
 
-for (const action of ['copy', 'stream', 'send-profile']) test(action + ' rechecks authorization and endpoint before acting', async () => {
+for (const action of ['copy', 'stream', 'player', 'send-profile']) test(action + ' rechecks authorization and endpoint before acting', async () => {
   for (const reason of ['ended', 'offline', 'address', 'network', 'requester', 'removed']) {
     const f = fixture({ saved: true, user: guest });
     f.setSessions([session('one', { status: 'approved' })]);
@@ -319,7 +320,7 @@ for (const action of ['copy', 'stream', 'send-profile']) test(action + ' recheck
     if (reason === 'requester') f.setSessions([session('one', { status: 'approved', requesterId: owner.id })]);
     if (reason === 'removed') f.setDevices([]);
     await press(ui, action + '-one');
-    assert.equal(f.calls.some(c => ['copy', 'openMoonlight', 'sendProfile'].includes(c.method)), false, reason);
+    assert.equal(f.calls.some(c => ['copy', 'openMoonlight', 'openPlayer', 'sendProfile'].includes(c.method)), false, reason);
     assert.equal(host(ui, 'Pressable', { testID: action + '-one' }).length, 0);
     await dispose(ui);
   }
@@ -368,7 +369,7 @@ test('Android hands off the paired name and exact app, with separate explicit Wi
   } finally { delete nativeModules.MoonlightLauncher; Platform.OS = 'ios'; await dispose(ui); }
 });
 
-test('revocation during the clipboard write prevents opening the player, even after reapproval', async () => {
+for (const action of ['stream', 'player']) test(action + ' stops on revocation during the clipboard write, even after reapproval', async () => {
   const f = fixture({ saved: true, user: guest });
   f.setSessions([session('one', { status: 'approved' })]);
   const ui = await render(f);
@@ -377,12 +378,12 @@ test('revocation during the clipboard write prevents opening the player, even af
     const write = deferred<void>();
     f.services.copyAddress = () => write.promise;
     let launch!: Promise<void>;
-    await act(async () => { launch = host(ui, 'Pressable', { testID: 'stream-one' })[0].props.onPress(); });
+    await act(async () => { launch = host(ui, 'Pressable', { testID: action + '-one' })[0].props.onPress(); });
     f.setSessions([session('one', { status: 'ended' }), session('two', { status: 'approved' })]);
     await act(async () => { write.resolve(); await launch; });
-    assert.equal(f.calls.some(call => call.method === 'openMoonlight'), false);
-    assert.equal(host(ui, 'Pressable', { testID: 'stream-one' }).length, 0);
-    assert.equal(host(ui, 'Pressable', { testID: 'stream-two' }).length, 1);
+    assert.equal(f.calls.some(call => ['openMoonlight', 'openPlayer'].includes(call.method)), false);
+    assert.equal(host(ui, 'Pressable', { testID: action + '-one' }).length, 0);
+    assert.equal(host(ui, 'Pressable', { testID: action + '-two' }).length, 1);
   } finally { await dispose(ui); }
 });
 
@@ -406,4 +407,52 @@ test('phone rotation, tablet and narrow split views recompute the device grid in
       assert.match(text(ui), width > height ? /横屏/ : /竖屏/);
     }
   } finally { Object.assign(dimensions, { width: 390, height: 844 }); await dispose(ui); }
+});
+
+for (const os of ['ios', 'android']) for (const tablet of [true, false]) {
+  const kind = tablet ? 'tablet' : 'phone';
+  test(os + ' ' + kind + ' recommends by device, saves and relaunches the selected 144 FPS profile', async t => {
+    const f = fixture({ saved: true, user: guest });
+    f.setSessions([session('one', { status: 'approved' })]);
+    Platform.OS = os; Platform.isPad = os === 'ios' && tablet;
+    Object.assign(screen, tablet ? { width: 834, height: 1194 } : { width: 844, height: 390 });
+    Object.assign(dimensions, tablet ? { width: 507, height: 768 } : { width: 844, height: 390 });
+    const open = t.mock.fn(async (..._args: string[]) => true);
+    nativeModules.MoonlightLauncher = { openPlayer: open };
+    const link = t.mock.method(Linking, 'openURL', async () => {});
+    f.services.openPlayer = defaultServices.openPlayer;
+    let ui = await render(f);
+    try {
+      await press(ui, 'tab-settings');
+      const preset = host(ui, 'Pressable', { testID: 'preset-' + kind })[0];
+      assert.match(preset.props.accessibilityLabel, /推荐/);
+      await fill(ui, '主机应用名称', ' 游戏 ');
+      await press(ui, 'codec-hevc'); await press(ui, 'preset-' + kind); await press(ui, 'save-stream-profile');
+      const resolution = tablet ? '1920x1080' : '2560x1440';
+      const bitrate = tablet ? 40 : 60;
+      assert.deepEqual(f.getProfile(), { app: ' 游戏 ', resolution, fps: 144, bitrate, codec: 'hevc', fullscreen: true });
+      await dispose(ui); ui = await render(f);
+      await press(ui, 'tab-sessions');
+      if (os === 'android') await fill(ui, 'Moonlight 已配对主机名（选填）', 'Studio');
+      await press(ui, 'player-one'); await press(ui, 'player-one');
+      const url = 'openremote-player://v1/' + resolution + '/144/' + bitrate + '/hevc';
+      const expected = os === 'android' ? ['Studio', ' 游戏 ', url] : [url];
+      assert.deepEqual((os === 'android' ? open : link).mock.calls.map(c => c.arguments), [expected, expected]);
+      assert.equal(f.calls.some(c => ['openMoonlight', 'sendProfile'].includes(c.method)), false);
+    } finally {
+      delete nativeModules.MoonlightLauncher; Platform.OS = 'ios'; Platform.isPad = false;
+      Object.assign(dimensions, { width: 390, height: 844 }); Object.assign(screen, dimensions); await dispose(ui);
+    }
+  });
+}
+
+test('missing player does not silently launch stock Moonlight or claim 144 Hz', async () => {
+  const f = fixture({ saved: true, user: guest });
+  f.setSessions([session('one', { status: 'approved' })]);
+  f.services.openPlayer = async () => false;
+  const ui = await render(f);
+  await press(ui, 'tab-sessions'); await press(ui, 'player-one');
+  assert.match(text(ui), /无法打开 Open Remote Player/);
+  assert.equal(f.calls.some(c => c.method === 'openMoonlight'), false);
+  await dispose(ui);
 });

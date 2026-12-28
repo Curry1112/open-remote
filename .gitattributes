@@ -1,1 +1,2 @@
 engines/network/*.patch text eol=lf -whitespace
+engines/mobile/*.patch text eol=lf -whitespace

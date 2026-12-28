@@ -11,6 +11,7 @@ export interface MobileServices {
   streamProfile: StreamProfileStore;
   createClient(options: { serverUrl: string; token?: string }): ManagementClient;
   copyAddress(address: string): Promise<void>;
+  openPlayer(name: string, app: string, url: string): Promise<boolean>;
   openMoonlight(name: string, app: string): Promise<boolean>;
   allowLocalHttp?: boolean;
 }
@@ -21,6 +22,16 @@ export const defaultServices: MobileServices = {
   streamProfile: createStreamProfileStore(SecureStore),
   createClient: options => createManagementClient({ ...options, allowLocalHttp, fetch: expoFetch }),
   copyAddress: async address => { await Clipboard.setStringAsync(address); },
+  openPlayer: async (name, app, url) => {
+    try {
+      if (Platform.OS === 'android') {
+        const launcher = requireOptionalNativeModule<{ openPlayer(name: string, app: string, url: string): Promise<boolean> }>('MoonlightLauncher');
+        return launcher ? await launcher.openPlayer(name, app, url) : false;
+      }
+      await Linking.openURL(url);
+      return true;
+    } catch { return false; }
+  },
   openMoonlight: async (name, app) => {
     try {
       if (Platform.OS === 'android') {

@@ -1,0 +1,194 @@
+diff --git a/app/build.gradle b/app/build.gradle
+index a47260e..42ed5b8 100644
+--- a/app/build.gradle
++++ b/app/build.gradle
+@@ -169,7 +169,7 @@ android {
+                 }
+             }
+ 
+-            applicationId "com.limelight"
++            applicationId "org.openremote.player"
+             dimension "root"
+             buildConfigField "boolean", "ROOT_BUILD", "false"
+         }
+@@ -203,8 +203,8 @@ android {
+ 
+     buildTypes {
+         debug {
+-            applicationIdSuffix ".debug"
+-            resValue "string", "app_label", "Moonlight (Debug)"
++            applicationIdSuffix ""
++            resValue "string", "app_label", "Open Remote Player"
+             resValue "string", "app_label_root", "Moonlight (Root Debug)"
+         }
+         release {
+@@ -238,8 +238,8 @@ android {
+             // is to please change the applicationId before you publish.
+             //
+             // TL;DR: Leave the following line alone!
+-            applicationIdSuffix ".unofficial"
+-            resValue "string", "app_label", "Moonlight"
++            applicationIdSuffix ""
++            resValue "string", "app_label", "Open Remote Player"
+             resValue "string", "app_label_root", "Moonlight (Root)"
+ 
+             minifyEnabled true
+diff --git a/app/src/main/java/com/limelight/Game.java b/app/src/main/java/com/limelight/Game.java
+index 0f1da26..25f9fc2 100644
+--- a/app/src/main/java/com/limelight/Game.java
++++ b/app/src/main/java/com/limelight/Game.java
+@@ -174,6 +174,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
+     public static final String EXTRA_HOST = "Host";
+     public static final String EXTRA_PORT = "Port";
+     public static final String EXTRA_HTTPS_PORT = "HttpsPort";
++    public static final String EXTRA_PROFILE = "OpenRemoteProfile";
+     public static final String EXTRA_APP_NAME = "AppName";
+     public static final String EXTRA_APP_ID = "AppId";
+     public static final String EXTRA_UNIQUEID = "UniqueId";
+@@ -213,12 +214,18 @@ public class Game extends Activity implements SurfaceHolder.Callback,
+         // Inflate the content
+         setContentView(R.layout.activity_game);
+ 
++        prefConfig = PreferenceConfiguration.readPreferences(this);
++        if (getIntent().hasExtra(EXTRA_PROFILE) &&
++                !prefConfig.applyOpenRemoteProfile(getIntent().getStringExtra(EXTRA_PROFILE))) {
++            Toast.makeText(this, "Invalid Open Remote profile", Toast.LENGTH_LONG).show();
++            finish();
++            return;
++        }
++
+         // Start the spinner
+         spinner = SpinnerDialog.displayDialog(this, getResources().getString(R.string.conn_establishing_title),
+                 getResources().getString(R.string.conn_establishing_msg), true);
+ 
+-        // Read the stream preferences
+-        prefConfig = PreferenceConfiguration.readPreferences(this);
+         tombstonePrefs = Game.this.getSharedPreferences("DecoderTombstone", 0);
+ 
+         // Enter landscape unless we're on a square screen
+diff --git a/app/src/main/java/com/limelight/binding/video/MediaCodecDecoderRenderer.java b/app/src/main/java/com/limelight/binding/video/MediaCodecDecoderRenderer.java
+index 3e370fd..ec3f3d5 100644
+--- a/app/src/main/java/com/limelight/binding/video/MediaCodecDecoderRenderer.java
++++ b/app/src/main/java/com/limelight/binding/video/MediaCodecDecoderRenderer.java
+@@ -92,7 +92,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
+     private int codecRecoveryAttempts = 0;
+ 
+     private MediaFormat inputFormat;
+-    private MediaFormat outputFormat;
++    private volatile MediaFormat outputFormat;
+     private MediaFormat configuredFormat;
+ 
+     private boolean needsBaselineSpsHack;
+@@ -122,7 +122,9 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
+     private int numPpsIn;
+     private int numVpsIn;
+     private int numFramesIn;
+-    private int numFramesOut;
++    private volatile int numFramesOut;
++    private int previousDecoded;
++    private final AtomicInteger rendered = new AtomicInteger();
+ 
+     private MediaCodecInfo findAvcDecoder() {
+         MediaCodecInfo decoder = MediaCodecHelper.findProbableSafeDecoder("video/avc", MediaCodecInfo.CodecProfileLevel.AVCProfileHigh);
+@@ -660,10 +662,11 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
+             }
+         }
+ 
+-        if (USE_FRAME_RENDER_TIME && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
++        if ((USE_FRAME_RENDER_TIME || prefs.openRemote) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+             videoDecoder.setOnFrameRenderedListener(new MediaCodec.OnFrameRenderedListener() {
+                 @Override
+                 public void onFrameRendered(MediaCodec mediaCodec, long presentationTimeUs, long renderTimeNanos) {
++                    if (prefs.openRemote) rendered.incrementAndGet();
+                     long delta = (renderTimeNanos / 1000000L) - (presentationTimeUs / 1000);
+                     if (delta >= 0 && delta < 1000) {
+                         if (USE_FRAME_RENDER_TIME) {
+@@ -1473,10 +1476,35 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
+                 float decodeTimeMs = (float)lastTwo.decoderTimeMs / lastTwo.totalFramesReceived;
+                 long rttInfo = MoonBridge.getEstimatedRttInfo();
+                 StringBuilder sb = new StringBuilder();
+-                sb.append(context.getString(R.string.perf_overlay_streamdetails, initialWidth + "x" + initialHeight, fps.totalFps)).append('\n');
++                if (prefs.openRemote) {
++                    float seconds = (SystemClock.uptimeMillis() - activeWindowVideoStats.measurementStartTimestamp) / 1000f;
++                    int decoded = numFramesOut;
++                    float decodeFps = (decoded - previousDecoded) / seconds;
++                    previousDecoded = decoded;
++                    float renderFps = rendered.getAndSet(0) / seconds;
++                    float hz = UiHelper.getDisplay(activity).getRefreshRate();
++                    String codec = (videoFormat & MoonBridge.VIDEO_FORMAT_MASK_AV1) != 0 ? "AV1" :
++                            (videoFormat & MoonBridge.VIDEO_FORMAT_MASK_H265) != 0 ? "HEVC" : "H.264";
++                    sb.append("请求 ").append(prefs.width).append('x').append(prefs.height).append(" @ ")
++                            .append(prefs.fps).append(" FPS · ").append(prefs.bitrate / 1000).append(" Mbps · ").append(prefs.videoFormat).append('\n');
++                    sb.append("串流配置 ").append(initialWidth).append('x').append(initialHeight).append(" @ ")
++                            .append(refreshRate).append(" FPS · ").append(codec).append('\n');
++                    MediaFormat output = outputFormat;
++                    if (output != null && output.containsKey(MediaFormat.KEY_WIDTH) && output.containsKey(MediaFormat.KEY_HEIGHT)) {
++                        sb.append("解码输出 ").append(output.getInteger(MediaFormat.KEY_WIDTH)).append('x')
++                                .append(output.getInteger(MediaFormat.KEY_HEIGHT)).append('\n');
++                    }
++                    sb.append(String.format("解码 %.1f FPS · 渲染 %s · 屏幕 %.1f Hz\n", decodeFps,
++                            Build.VERSION.SDK_INT >= 23 ? String.format("%.1f FPS", renderFps) : "未知", hz));
++                    if (hz + 0.5f < prefs.fps) sb.append("屏幕刷新率低于目标\n");
++                    if (fps.receivedFps < prefs.fps * 0.95f) sb.append("收帧低于目标，请检查主机和网络\n");
++                    else if (decodeFps < prefs.fps * 0.95f) sb.append("解码低于目标，请降低分辨率或帧率\n");
++                    else if (Build.VERSION.SDK_INT >= 23 && renderFps < prefs.fps * 0.95f) sb.append("渲染回调低于目标\n");
++                }
++                else sb.append(context.getString(R.string.perf_overlay_streamdetails, initialWidth + "x" + initialHeight, fps.totalFps)).append('\n');
+                 sb.append(context.getString(R.string.perf_overlay_decoder, decoder)).append('\n');
+                 sb.append(context.getString(R.string.perf_overlay_incomingfps, fps.receivedFps)).append('\n');
+-                sb.append(context.getString(R.string.perf_overlay_renderingfps, fps.renderedFps)).append('\n');
++                if (!prefs.openRemote) sb.append(context.getString(R.string.perf_overlay_renderingfps, fps.renderedFps)).append('\n');
+                 sb.append(context.getString(R.string.perf_overlay_netdrops,
+                         (float)lastTwo.framesLost / lastTwo.totalFrames * 100)).append('\n');
+                 sb.append(context.getString(R.string.perf_overlay_netlatency,
+diff --git a/app/src/main/java/com/limelight/preferences/PreferenceConfiguration.java b/app/src/main/java/com/limelight/preferences/PreferenceConfiguration.java
+index 8ed01e3..c65e633 100644
+--- a/app/src/main/java/com/limelight/preferences/PreferenceConfiguration.java
++++ b/app/src/main/java/com/limelight/preferences/PreferenceConfiguration.java
+@@ -122,6 +122,32 @@ public class PreferenceConfiguration {
+     public static final String RES_4K = "3840x2160";
+     public static final String RES_NATIVE = "Native";
+ 
++    public boolean openRemote;
++
++    public boolean applyOpenRemoteProfile(String url) {
++        if (url == null || url.length() > 64 ||
++                !url.matches("openremote-player://v1/(1280x720|1920x1080|2560x1440|3840x2160)/(30|60|90|120|144)/([1-9][0-9]?|1[0-4][0-9]|150)/(auto|h264|hevc|av1)")) {
++            return false;
++        }
++
++        String[] settings = url.split("/");
++        String[] size = settings[3].split("x");
++        width = Integer.parseInt(size[0]);
++        height = Integer.parseInt(size[1]);
++        fps = Integer.parseInt(settings[4]);
++        bitrate = Integer.parseInt(settings[5]) * 1000;
++        videoFormat = switch (settings[6]) {
++            case "av1" -> FormatOption.FORCE_AV1;
++            case "hevc" -> FormatOption.FORCE_HEVC;
++            case "h264" -> FormatOption.FORCE_H264;
++            default -> FormatOption.AUTO;
++        };
++        framePacing = FRAME_PACING_MIN_LATENCY;
++        enablePerfOverlay = true;
++        openRemote = true;
++        return true;
++    }
++
+     public int width, height, fps;
+     public int bitrate;
+     public FormatOption videoFormat;
+diff --git a/app/src/main/java/com/limelight/utils/ServerHelper.java b/app/src/main/java/com/limelight/utils/ServerHelper.java
+index 597029f..4ca382c 100644
+--- a/app/src/main/java/com/limelight/utils/ServerHelper.java
++++ b/app/src/main/java/com/limelight/utils/ServerHelper.java
+@@ -55,6 +55,9 @@ public class ServerHelper {
+     public static Intent createStartIntent(Activity parent, NvApp app, ComputerDetails computer,
+                                            ComputerManagerService.ComputerManagerBinder managerBinder) {
+         Intent intent = new Intent(parent, Game.class);
++        if (parent instanceof com.limelight.ShortcutTrampoline && parent.getIntent().hasExtra(Game.EXTRA_PROFILE)) {
++            intent.putExtra(Game.EXTRA_PROFILE, parent.getIntent().getStringExtra(Game.EXTRA_PROFILE));
++        }
+         intent.putExtra(Game.EXTRA_HOST, computer.activeAddress.address);
+         intent.putExtra(Game.EXTRA_PORT, computer.activeAddress.port);
+         intent.putExtra(Game.EXTRA_HTTPS_PORT, computer.httpsPort);
