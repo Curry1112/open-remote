@@ -6,6 +6,7 @@ const api:DesktopApi={
   state:()=>invoke('state'),saveConfig:config=>invoke('saveConfig',config),authenticate:input=>invoke('authenticate',input),
   logout:()=>invoke('logout'),enroll:()=>invoke('enroll'),share:id=>invoke('share',id),claim:code=>invoke('claim',code),
   joinNetwork:()=>invoke('joinNetwork'),leaveNetwork:()=>invoke('leaveNetwork'),
+  installHost:()=>invoke('installHost'),uninstallHost:()=>invoke('uninstallHost'),
   revoke:id=>invoke('revoke',id),remove:id=>invoke('remove',id),request:id=>invoke('request',id),
   decide:(id,approve)=>invoke('decide',id,approve),end:id=>invoke('end',id),
   pair:id=>invoke('pair',id),listApps:id=>invoke('listApps',id),

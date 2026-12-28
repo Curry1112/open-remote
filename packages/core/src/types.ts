@@ -27,12 +27,16 @@ export interface ComponentStatus {
   name: string; installed: boolean; path: string; running?: boolean;
   source?: 'bundled' | 'external';
 }
+export interface HostStatus {
+  installed: boolean; path: string; installerPath: string; source: 'bundled'; running?: boolean;
+  blockedReason?: string;
+}
 export interface Peer {
   name: string; address: string; path: 'direct' | 'relay' | 'unknown';
   latencyMs: number | null; lossPercent: number | null; online: boolean;
 }
 export interface Diagnostics {
-  components: ComponentStatus[]; peers: Peer[]; warnings: string[];
+  components: ComponentStatus[]; peers: Peer[]; warnings: string[]; host?: HostStatus;
 }
 export interface ClipboardMessage {
   id: string; sessionId: string; from: 'host' | 'requester'; senderName: string;
@@ -71,6 +75,8 @@ export interface DesktopApi {
   enroll(): Promise<LocalState>;
   joinNetwork(): Promise<LocalState>;
   leaveNetwork(): Promise<LocalState>;
+  installHost(): Promise<LocalState>;
+  uninstallHost(): Promise<LocalState>;
   share(deviceId: string): Promise<{code: string; expiresAt: string}>;
   claim(code: string): Promise<LocalState>;
   revoke(deviceId: string): Promise<LocalState>;

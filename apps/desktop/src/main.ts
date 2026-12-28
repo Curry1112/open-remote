@@ -10,8 +10,11 @@ import {inspect,execute,checkExecutable} from './components.ts';
 import {FileEngine} from './file-engine.ts';
 import {NetworkEngine,NetworkEngineError,parseNetworkBrokerLocation} from './network-engine.ts';
 import {verifyBundledMoonlight} from './bundled-media.ts';
+import {verifyBundledHost} from './bundled-host.ts';
+import {installBundledHost,installedHostPath,uninstallBundledHost} from './host-engine.ts';
 
 declare const __OPEN_REMOTE_MEDIA_MANIFEST_SHA256__:string;
+declare const __OPEN_REMOTE_HOST_MANIFEST_SHA256__:string;
 
 if(process.env.OPEN_REMOTE_DATA_DIR&&!app.isPackaged)app.setPath('userData',process.env.OPEN_REMOTE_DATA_DIR);
 app.setName('Open Remote');
@@ -81,7 +84,25 @@ async function start() {
   } catch(error) {
     mediaWarning=`随包 Moonlight 校验失败，已回退到外部组件：${error instanceof Error?error.message:'资源无效'}`;
   }
-  const inspectComponents=(config:LocalConfig)=>inspect(config,{bundledMoonlightPath,bundledMoonlightWarning:mediaWarning});
+  const userData=app.getPath('userData');
+  const hostRoot=join(app.isPackaged?process.resourcesPath:app.getAppPath(),'engines','host');
+  const hostDigest=typeof __OPEN_REMOTE_HOST_MANIFEST_SHA256__==='string'?__OPEN_REMOTE_HOST_MANIFEST_SHA256__:'';
+  const inspectComponents=async(config:LocalConfig)=>{
+    let installerPath:string|undefined,hostWarning:string|undefined;
+    try {
+      installerPath=(await verifyBundledHost(hostRoot,hostDigest)).installerPath;
+    } catch(error) {
+      hostWarning=`随包 Apollo 主机安装器校验失败：${error instanceof Error?error.message:'资源无效'}`;
+    }
+    let blockedReason:string|undefined;
+    const path=await installedHostPath(userData).catch(()=>{
+      blockedReason='无法安全读取内置主机目录，请检查权限或链接路径。';
+    });
+    const result=await inspect(config,{bundledMoonlightPath,bundledMoonlightWarning:mediaWarning,
+      bundledHostPath:path||undefined,bundledHostInstallerPath:installerPath,bundledHostWarning:hostWarning});
+    if(blockedReason&&result.host)result.host.blockedReason=blockedReason;
+    return result;
+  };
   app.on('second-instance',show);
   const store=new SecureStore(join(app.getPath('userData'),'state.bin'),{
     isEncryptionAvailable:()=>safeStorage.isEncryptionAvailable()&&(process.platform!=='linux'||safeStorage.getSelectedStorageBackend()!=='basic_text'),
@@ -93,7 +114,15 @@ async function start() {
     const locator=join(app.isPackaged?process.resourcesPath:app.getAppPath(),'engines','open-remote-network-helper.exe');
     return parseNetworkBrokerLocation(await execute(locator,['locate-v1']));
   });
-  controller=new Controller({store,userDataRoot:app.getPath('userData'),inspect:inspectComponents,execute,files:fileEngine,network:networkEngine,launch:(file,args,options)=>{
+  controller=new Controller({store,userDataRoot:app.getPath('userData'),inspect:inspectComponents,execute,files:fileEngine,network:networkEngine,
+    host:{
+      install:async()=>{
+        const {installerPath}=await verifyBundledHost(hostRoot,hostDigest);
+        await installBundledHost(installerPath,userData,execute);
+      },
+      uninstall:()=>uninstallBundledHost(userData,execute),
+    },
+    launch:(file,args,options)=>{
     const child=spawn(file,args,{shell:false,windowsHide:true,stdio:'ignore',...(options?.cwd?{cwd:options.cwd}:{})});
     let exitHandler:((code:number|null,error?:Error)=>void)|null=null;
     child.once('error',error=>exitHandler?.(null,error));
@@ -136,6 +165,7 @@ async function start() {
   handle('authenticate',(input)=>controller.authenticate(input));
   handle('logout',()=>controller.logout());handle('enroll',()=>controller.enroll());
   handle('joinNetwork',()=>controller.joinNetwork());handle('leaveNetwork',()=>controller.leaveNetwork());
+  handle('installHost',()=>controller.installHost());handle('uninstallHost',()=>controller.uninstallHost());
   handle('share',value=>controller.share(id(value)));handle('claim',code=>controller.claim(code));
   handle('revoke',value=>controller.revoke(id(value)));handle('remove',value=>controller.remove(id(value)));
   handle('request',value=>controller.request(id(value)));handle('decide',(value,approve)=>controller.decide(id(value),approve));

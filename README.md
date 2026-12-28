@@ -1,6 +1,6 @@
 # Open Remote
 
-基于成熟开源组件的 Windows 远程控制与桌面串流整合项目。提供自己的账户、设备、分享授权、连接审批和桌面入口；控制端随包提供官方 Moonlight 客户端，主机端使用已有 Apollo / Sunshine，组网复用 EasyTier / Tailscale。
+基于成熟开源组件的 Windows 远程控制与桌面串流整合项目。提供自己的账户、设备、分享授权、连接审批和桌面入口；控制端随包提供官方 Moonlight 客户端，Windows 桌面安装包也随包提供固定 Apollo 主机安装器，组网复用 EasyTier / Tailscale。
 
 **当前状态（2026-12-09）：管理服务、Electron 界面和 Windows x64 安装包已构建，账户与权限流程已有自动测试，双向单文件已通过真实本机 relay 和 Windows Electron 收发验证，Linux 服务镜像已有健康检查证据。本轮含 Moonlight 的安装包已在本机生成并完成静态资源校验，尚未运行安装或真实串流。此前一次性 Windows CI 已验证按用户安装、同版本覆盖、卸载保留数据、重装，以及独立 helper bootstrap 与 setup。应用内自动入网的服务、界面和 broker/helper 源码已接通，新增原生路径和双节点验收按[验证记录](docs/validation.md)单独跟踪；此前成功不代表本次 join 已通过。真实 UAC、双端串流、跨版本升级/回退、登录自启、既有驱动共存及公网 TLS/中继部署仍待验收，当前产物是开发测试版。**
 
@@ -17,7 +17,7 @@
 | 网络诊断 | 检测已有 Apollo / Sunshine、Moonlight、EasyTier、Tailscale，读取所选组网 CLI 实际返回的对端状态；不自动安装、登录、升级或修改网络。 |
 | 部署与打包 | 提供管理服务 + Caddy、可选 EasyTier 中继和 Headscale 配置；已生成 NSIS 安装包，Compose 配置已静态校验，服务镜像在 CI 通过启动与健康检查，公网部署尚未验收。 |
 
-应用内独立组网入网尚待原生与双节点验收；未实现自动剪贴板同步及富文本/图片交换、隐私屏、内嵌视频窗口和 Windows 无人值守后台服务。文件首版不支持文件夹、覆盖、跨重启续传或并发本机任务。托盘运行及登录自启要求用户会话存在，不能替代系统服务。桌面包包含自有 croc 文件辅助程序和 Moonlight 控制端。Moonlight 客户端、`resources/engines/media/sources/MoonlightSrc-6.2.0.tar.gz` 官方原始源码归档和七份根/子项目许可由同一媒体 manifest 与构建内嵌摘要覆盖；源码没有合并进 Electron。Apollo / Sunshine 主机端、EasyTier/Tailscale 核心或虚拟显示/网卡驱动不在桌面包内，也不会自动改变已有 Apollo 0.4.6、EasyTier 或 Tailscale 配置。随包 Moonlight 使用独立配置目录，不导入或改写外部 Moonlight 的配对凭据；首次通过本程序使用时需单独配对。`MEDIA_SOURCE.txt` 记录六个固定源码提交和许可原始成员映射；这些材料不等于已交付 Qt/FFmpeg/SDL/OpenSSL 等全部 Windows 依赖的对应源码、构建材料或完成发行许可审计，详见[第三方声明](THIRD_PARTY_NOTICES.md)。
+应用内独立组网入网尚待原生与双节点验收；未实现自动剪贴板同步及富文本/图片交换、隐私屏、内嵌视频窗口和 Windows 无人值守后台服务。文件首版不支持文件夹、覆盖、跨重启续传或并发本机任务。托盘运行及登录自启要求用户会话存在，不能替代系统服务。桌面包包含自有 croc 文件辅助程序和 Moonlight 控制端。Moonlight 客户端、`resources/engines/media/sources/MoonlightSrc-6.2.0.tar.gz` 官方原始源码归档和七份根/子项目许可由同一媒体 manifest 与构建内嵌摘要覆盖；源码没有合并进 Electron。桌面包随附 Apollo 0.4.6 安装器及其驱动载荷，不会在安装 Open Remote 时自动运行。EasyTier/Tailscale 核心和虚拟网卡驱动仍需单独准备。随包 Moonlight 使用独立配置目录，不导入或改写外部 Moonlight 的配对凭据；首次通过本程序使用时需单独配对。`MEDIA_SOURCE.txt` 记录六个固定源码提交和许可原始成员映射；这些材料不等于已交付 Qt/FFmpeg/SDL/OpenSSL 等全部 Windows 依赖的对应源码、构建材料或完成发行许可审计，详见[第三方声明](THIRD_PARTY_NOTICES.md)。
 
 ## 本机开发
 
@@ -34,7 +34,9 @@ npm run server
 
 在另一终端执行 `npm run dev`，自动构建文件辅助程序后启动桌面界面，开发服务固定使用 `127.0.0.1:5173`。管理服务默认地址为 `http://127.0.0.1:8787`，可检查 `/health`。直连开发保持 `TRUST_PROXY` 未设置；远程管理服务地址必须为 HTTPS。
 
-先在设置中保存管理服务、本机名称、组网方式和另一端可到达的本机地址，再注册/登录并登记本机。主程序优先使用随包 Moonlight；组件诊断仍可选择外部 `.exe` 作为回退。两端使用同一管理服务，通过分享码授权，控制端申请连接，被控端或设备所有者批准后才可从本程序发起配对和串流。随包客户端首次配对仍需在 Apollo / Sunshine 输入 PIN；主机应用名称必须与实际应用列表一致，`Desktop` 只是默认值。
+先在设置中保存管理服务、本机名称、组网方式和另一端可到达的本机地址，再注册/登录并登记本机。主程序优先使用随包 Moonlight；组件诊断仍可选择外部 `.exe` 作为回退。已有 Apollo / Sunshine 时请保留现有主机。两端使用同一管理服务，通过分享码授权，控制端申请连接，被控端或设备所有者批准后才可从本程序发起配对和串流。随包客户端首次配对仍需在 Apollo / Sunshine 输入 PIN；主机应用名称必须与实际应用列表一致，`Desktop` 只是默认值。
+
+**内置主机仍处于隔离测试阶段。** Apollo 安装器会修改系统服务、虚拟显示驱动和防火墙。仅在可还原的 Windows 测试机上，从组件诊断页选择安装。发现外部主机、已有服务（含已停止的服务）、安装记录、同名防火墙规则或 SudoVDA 时会取消安装。卸载前会检查服务路径、进程、卸载记录和防火墙规则，无法确认归属时请在 Windows 设置中核对。诊断页分别显示所选主机和内置主机的安装状态。随包资源校验失败时，安装和卸载均不可用。实际端口、采集、编码、输入与卸载恢复仍需实机验收。
 
 读取列表后，若主机广播精确名称 `Virtual Display`，现有应用选择器会给出虚拟显示提示；选择并保存后可从「开始串流」启动。应用名称保留原样，包括首尾空格。**虚拟显示不保证物理屏熄灭，当前没有自动隐私屏开关。** 列表、画面和正常结束/撤销/掉线后的显示恢复需按[双端串流验收](docs/streaming-acceptance.md)在实际设备核对。
 
@@ -73,8 +75,11 @@ npm run smoke:desktop
 npm run smoke:files
 npm run build:server
 npm run build
+node --import tsx scripts/smoke-host.ts
 npm run package:win
 ```
+
+Windows 上的 `scripts/smoke-host.ts` 使用刚构建的 Electron 应用和临时用户目录，检查初次打开、放入主机占位文件后重开、随包资源缺失三种情况下的诊断信息和按钮。该检查不执行 Apollo 安装或卸载。
 
 `smoke:desktop` 在 Windows 上构建并启动真实 Electron，通过隔离的本机数据目录和临时管理服务检查界面、IPC、账户/设备流程、系统加密、剪贴板和文件收发。原生弹窗使用受控返回值，剪贴板和文件内容仍实际读写。测试保存 Electron 可枚举并读取的原始剪贴板格式，结束后条件恢复，如检测到用户新复制的内容则保留该内容；未暴露的系统专有格式无法保证恢复，烟测应在专用测试用户或 CI 中运行。`smoke:files` 另用真实辅助程序和独立本机 relay 验证双向文件、空文件、重名、取消和撤销，结果写入忽略的 `local/`。两项均不启动 Moonlight 或改变已有网络。`build:server` 不需要 Go；完整构建另生成文件辅助程序、依赖许可、Electron 主进程/preload 和界面。Windows 打包输出 `release/Open Remote Setup 0.1.0.exe` 与 `release/win-unpacked/`。当前配置为按用户安装，可选择目录，卸载默认保留应用数据；未配置发布者代码签名或自动更新发布。安装验收范围见下一段，跨版本升级/回退、登录自启、驱动共存及真实串流仍待验证。
 

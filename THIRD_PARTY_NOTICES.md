@@ -48,7 +48,7 @@ Windows 桌面构建随包提供 Moonlight Qt v6.2.0 官方 x64 portable 客户�
 
 部分 registry 发布归档遗漏工作区根许可或只附指针、授权摘要。[固定补收表](engines/network/notice-supplements.json)按完整包身份绑定原始 manifest、VCS 信息及源码摘要，再收集固定提交的完整原文；仅两个 guarden 包的精确 `../LICENSE` 文件可由已固定的根许可替代，未知或变化的指针仍拒绝。CC0、MIT、Apache 和 MPL 的补充正文分别标明来源，保留原始归属与声明；OSI MIT 模板中的 YEAR/OWNER 不作为上游版权信息，模板不冒充该包原有 LICENSE。`SOURCE.txt` 记录补收表、来源文件和全文摘要。此构建材料检查不裁定声明之间的许可关系，也未核实 petgraph 图片等资源是否进入最终产物；不代表最终发行审计完成。
 
-当前 Windows 安装包不捆绑下列主机媒体引擎、网络核心或虚拟驱动，不自动下载、升级、改动上游代码或切换已有网络账户。桌面随包提供 Moonlight 控制端；Apollo/Sunshine 主机端、EasyTier/Tailscale 核心和驱动仍由用户另行准备。固定版本是兼容基线/调研记录，不表示这些版本已完成本产品双端实测。
+当前 Windows 安装包随包提供固定的 Apollo 0.4.6 安装器、源码归档和 GPLv3 许可文本。安装器不会在构建期间执行，仅在用户从组件诊断页明确点击安装后运行，并安装到当前用户的 Open Remote 数据目录。主机端安装、端口、驱动、编码器和卸载仍须在隔离 Windows 环境验收。EasyTier/Tailscale 核心和驱动仍由用户或受保护网络安装流程提供。固定版本不表示这些版本已完成本产品双端实测。
 
 | 项目 | 记录版本与用途 | 主许可证 | 官方来源 |
 | --- | --- | --- | --- |

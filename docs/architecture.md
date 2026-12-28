@@ -13,7 +13,7 @@
 | 文件辅助程序 | 固定 croc 库，核对实际清单后传输单文件；本机适配器负责快照、摘要、取消和不覆盖保存。 | `engines/transfer`、`apps/desktop/src/file-engine.ts` |
 | 网络载荷与安装工具 | 固定机器目录校验、独立 setup、已认证 broker/helper、自有 Job 与真实 LUID 状态投影；新 join 路径的验证范围单独记录。 | `engines/network` |
 | 控制端媒体 | Windows 桌面构建固定版本的官方 Moonlight Qt 6.2.0 portable 客户端；Open Remote 只调用它的 CLI，画面由它自己的窗口显示。 | 经验证的 `apps/desktop/engines/media` 资源 |
-| 主机端媒体 | Apollo / Sunshine 负责采集、编码、音频和输入。 | 用户已有的独立进程 |
+| 主机端媒体 | Apollo / Sunshine 负责采集、编码、音频和输入。 | 桌面包内置 Apollo 0.4.6 安装器，安装后由本机进程提供；也可选择外部进程 |
 | 外部网络 | 复用 EasyTier / Tailscale；可选私有 EasyTier 中继或 Headscale 控制面。 | 已有实例与 `deploy/` 候选配置 |
 
 管理 API 承载元数据、授权状态，以及用户明确发送的短期剪贴板文本。文件内容由两端辅助程序经独立私有 IPv4 relay 传输，管理 API 只分发短期任务与连接代码。媒体数据在 Apollo / Sunshine 与 Moonlight 之间经过已有网络传输；管理 API 不转发屏幕、音频或输入，本项目没有实现采集、编解码、驱动或穿透协议。
@@ -40,7 +40,11 @@
 
 主窗口关闭后进入托盘，用户可显式退出；Windows 登录自启只启动用户会话中的应用，不是无人值守系统服务。主进程轮询管理服务并发送设备心跳；会话失效、设备离线或同步失败时，会停止由本程序创建并持有的 Moonlight 子进程。它不负责终止用户另行启动的 Moonlight。
 
-组件诊断验证固定随包 Moonlight 清单和文件摘要，并检查运行进程与已有网络状态；不会安装/启动/升级 Apollo、组网服务或驱动，也不执行 Tailscale 登录与控制面切换。随包 Moonlight 的 `list`、`pair`、`stream` 使用 Electron 用户数据目录下按管理服务 origin 与 Open Remote 用户 ID 隔离的 portable 配置；它不导入外部 Moonlight 凭据。该目录中的客户端私钥不由 `safeStorage` 加密，保护范围为当前 Windows 用户的数据目录权限。主机设置入口打开本机管理页面；本项目未将 Apollo / Sunshine 内部管理接口作为稳定 SDK。
+组件诊断验证随包 Moonlight 和 Apollo 安装器的清单及文件摘要，并检查运行进程与已有网络状态。Apollo 仅在用户明确触发安装或卸载时由主进程调用，构建阶段不运行安装器。每次诊断重新校验 Apollo 资源，校验失败时停用安装和卸载。内置主机的安装状态取自固定目录，与手选的外部路径分开记录。手选路径失效时，诊断会继续查找运行中的主机、内置目录和默认安装位置，保留用户原有设置。
+
+操作前重新检查外部实例。调用 NSIS 前，主机模块只读查询 Windows 服务（包括已停止的服务）、进程、卸载记录、名为 Apollo 的防火墙规则和虚拟显示设备。安装遇到已有主机、同名规则、SudoVDA 或目标目录中除 `config` 目录以外的遗留文件时退出。卸载要求 ApolloService 和卸载记录指向内置目录，相关进程及同名防火墙规则也须能确认归属。查询失败时拒绝操作。安装目录作为 NSIS 最后一个未加引号的 `/D=` 参数传递。卸载程序退出后最多再等约 5 秒检查主程序是否移除。变更失败时重新诊断，并向用户返回原始错误。
+
+随包 Moonlight 的 `list`、`pair`、`stream` 使用 Electron 用户数据目录下按管理服务 origin 与 Open Remote 用户 ID 隔离的 portable 配置；它不导入外部 Moonlight 凭据。该目录中的客户端私钥不由 `safeStorage` 加密，保护范围为当前 Windows 用户的数据目录权限。主机设置入口打开本机管理页面；本项目未将 Apollo / Sunshine 内部管理接口作为稳定 SDK。
 
 旧配置缺少 `networkMode` 时按 `external` 读取，全新默认也为 external；启动、登录、登记和诊断不会自动入网。external 保留原地址、组件路径和设备编辑方式。用户主动选择 `owned` 并保存后，加入动作才取得服务配置、请求提权和启动本应用的网络；已经登记的设备跨模式切换须先移除再登记。owned 地址来自本轮实际观察，只作运行态显示，不写入配置草稿或加密状态。当前正在使用的 Apollo、Moonlight 和 EasyTier 不参与开发机网络验证。
 
@@ -94,6 +98,6 @@
 
 保留既有 Apollo 0.4.6 与网络配置。其他核对版本、候选模块及固定来源见[模块文档](modules.md)；调研版本不代表已在两端实测，也不是自动升级指令。
 
-Windows 桌面构建包含 Electron 运行时、自有应用依赖、固定 croc 库构建的 Go 文件辅助程序、定位受保护网络安装的 Go helper 入口，以及经过固定摘要和清单校验的 Moonlight Qt 6.2.0 portable 客户端。构建随附实际编译依赖、嵌入词表及 Go 标准库的许可材料；Moonlight 的官方原始源码归档位于 `resources/engines/media/sources/MoonlightSrc-6.2.0.tar.gz`，七份根/子项目许可和记录六个固定源码提交的 `MEDIA_SOURCE.txt` 与客户端纳入同一媒体 manifest 和构建内嵌摘要。源码未合并进 Electron；这份归档不等于 Qt/FFmpeg/SDL/OpenSSL 等全部 Windows 依赖的对应源码和构建材料已交付。Apollo / Sunshine 主机端、EasyTier/Tailscale 核心与驱动不进入桌面包。自有代码为 GPL-3.0-only，上游各自许可及版权声明继续适用；Moonlight 完整发行许可和外部依赖源码闭合仍未完成，见[第三方声明](../THIRD_PARTY_NOTICES.md)。
+Windows 桌面构建包含 Electron 运行时、自有应用依赖、固定 croc 库构建的 Go 文件辅助程序、定位受保护网络安装的 Go helper 入口，以及经过固定摘要和清单校验的 Moonlight Qt 6.2.0 portable 客户端。构建随附实际编译依赖、嵌入词表及 Go 标准库的许可材料；Moonlight 的官方原始源码归档位于 `resources/engines/media/sources/MoonlightSrc-6.2.0.tar.gz`，七份根/子项目许可和记录六个固定源码提交的 `MEDIA_SOURCE.txt` 与客户端纳入同一媒体 manifest 和构建内嵌摘要。源码未合并进 Electron；这份归档不等于 Qt/FFmpeg/SDL/OpenSSL 等全部 Windows 依赖的对应源码和构建材料已交付。桌面包另含 Apollo 0.4.6 安装器及其驱动载荷、源码归档和许可。EasyTier/Tailscale 核心和网络驱动不进入桌面包。自有代码为 GPL-3.0-only，上游各自许可及版权声明继续适用；Moonlight 完整发行许可和外部依赖源码闭合仍未完成，见[第三方声明](../THIRD_PARTY_NOTICES.md)。
 
-当前未实现文件夹、跨重启续传、自动剪贴板同步与富格式交换、隐私屏、内嵌视频、Windows 无人值守服务或自动组件安装。虚拟显示、编码能力、输入音频与系统版本兼容性由实际外部组件决定。
+当前未实现文件夹、跨重启续传、自动剪贴板同步与富格式交换、隐私屏、内嵌视频或 Windows 无人值守服务。内置 Apollo 安装仍需隔离 Windows 验收，不能由安装器退出或进程在线推断采集、编码、输入、音频和实际收帧可用。虚拟显示、编码能力、输入音频与系统版本兼容性由实际主机环境决定。

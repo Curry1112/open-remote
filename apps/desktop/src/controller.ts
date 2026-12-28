@@ -19,6 +19,7 @@ interface Options {
   launch(file:string,args:string[],options?:ProcessOptions):EngineProcess;
   files?:Pick<FileEngine,'prepare'|'receive'>;
   network?:Pick<NetworkEngine,'run'>;
+  host?:{install():Promise<void>;uninstall():Promise<void>};
 }
 type FileJob={localId:string;view:FileTask;abort:AbortController;done:Promise<void>;transfer:FileTransfer|null;published:boolean};
 type NetworkRun={abort:AbortController;done:Promise<void>;revision:number;generation:number|null;sequence:number;closed:boolean;announced:boolean};
@@ -552,6 +553,23 @@ export class Controller {
     const offline=this.queueNetwork(()=>this.publishNetwork(run,null)).catch(()=>{this.lastError='本机网络已停止，离线状态尚未同步；服务器会按心跳租约失效。';});
     await Promise.all([run.done,offline]);
     return this.snapshot();
+  }
+  installHost():Promise<LocalState>{return this.changeHost('install');}
+  uninstallHost():Promise<LocalState>{return this.changeHost('uninstall');}
+  private async changeHost(action:'install'|'uninstall'):Promise<LocalState>{
+    const engine=this.options.host;
+    if(!engine)throw new Error('随包 Apollo 主机安装器不可用，请重新安装完整版本。');
+    const state=await this.diagnose(),host=state.diagnostics.host;
+    if(host?.blockedReason)throw new Error(host.blockedReason);
+    if(!host?.installerPath)throw new Error('随包 Apollo 主机安装器校验失败，请重新安装完整版本。');
+    if(host.installed===(action==='install'))return state;
+    try {await engine[action]();}
+    catch(error){
+      // NSIS can change files before failing. Preserve the original error if inspection also fails.
+      await this.diagnose().catch(()=>{});
+      throw error;
+    }
+    return this.diagnose();
   }
   async diagnose():Promise<LocalState>{this.diagnostics=await this.options.inspect(this.saved.config);return this.snapshot();}
   async audit():Promise<AuditEvent[]>{return (await this.api<{events:AuditEvent[]}>('/audit')).events;}
