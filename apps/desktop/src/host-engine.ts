@@ -120,9 +120,20 @@ async function runNsis(file:string,programFiles:string,install:boolean,run:typeo
   const args=install?`/S /D=${bundledHostRoot(programFiles)}`:'/S';
   const script=`$ErrorActionPreference='Stop'
 if ([Environment]::GetFolderPath('ProgramFiles') -ne ${quote(programFiles)}) { exit 1 }
-$p=Start-Process -FilePath ${quote(file)} -ArgumentList ${quote(args)} -Verb RunAs -Wait -PassThru
+try {
+  $p=Start-Process -FilePath ${quote(file)} -ArgumentList ${quote(args)} -Verb RunAs -Wait -PassThru
+} catch {
+  if ($_.Exception.GetBaseException().NativeErrorCode -eq 1223) { exit 1223 }
+  throw
+}
 exit $p.ExitCode`;
-  await run(powershell,encoded(script),180_000);
+  try {await run(powershell,encoded(script),180_000);}
+  catch(error) {
+    const action=install?'安装':'卸载';
+    if(error instanceof Error&&'code' in error&&error.code===1223)throw new Error(`UAC 授权已取消，Apollo ${action}未完成。`);
+    if(error instanceof Error&&'killed' in error&&error.killed)throw new Error(`等待 Apollo ${action}超时，程序仍可能在运行。请等待其退出后重新诊断。`);
+    throw new Error(`Apollo ${action}未完成。请检查 UAC 授权和 Windows 日志，然后重新诊断。`,{cause:error});
+  }
 }
 
 export async function installBundledHost(installer:string,programFiles:string,run:typeof execute):Promise<string>{

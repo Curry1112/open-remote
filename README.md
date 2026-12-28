@@ -2,7 +2,7 @@
 
 基于成熟开源组件的 Windows 远程控制与桌面串流整合项目。提供自己的账户、设备、分享授权、连接审批和桌面入口；控制端随包提供官方 Moonlight 客户端，Windows 桌面安装包也随包提供固定 Apollo 主机安装器，组网复用 EasyTier / Tailscale。
 
-**当前状态（2026-12-09）：管理服务、Electron 界面和 Windows x64 安装包已构建，账户与权限流程已有自动测试，双向单文件已通过真实本机 relay 和 Windows Electron 收发验证，Linux 服务镜像已有健康检查证据。本轮含 Moonlight 的安装包已在本机生成并完成静态资源校验，尚未运行安装或真实串流。此前一次性 Windows CI 已验证按用户安装、同版本覆盖、卸载保留数据、重装，以及独立 helper bootstrap 与 setup。应用内自动入网的服务、界面和 broker/helper 源码已接通，新增原生路径和双节点验收按[验证记录](docs/validation.md)单独跟踪；此前成功不代表本次 join 已通过。真实 UAC、双端串流、跨版本升级/回退、登录自启、既有驱动共存及公网 TLS/中继部署仍待验收，当前产物是开发测试版。**
+**当前状态（2026-12-28）**　Windows x64 和 Android 单 APK 均有开发预览包。Windows 包含 Moonlight 客户端和 Apollo 安装器。最新一次 Windows CI 在撤销共享后的界面检查超时，修复后仍需重新验证安装流程。Android 和 iOS 模拟器构建、Windows 单节点网络检查已通过，详见[验证记录](docs/validation.md)。真实 UAC、驱动共存、跨版本升级与回退、登录自启、双节点组网、主机撤权后拒绝媒体与输入、连续串流及公网部署仍待验收。
 
 ## 已实现与边界
 
@@ -17,7 +17,7 @@
 | 网络诊断 | 检测已有 Apollo / Sunshine、Moonlight、EasyTier、Tailscale，读取所选组网 CLI 实际返回的对端状态；不自动安装、登录、升级或修改网络。 |
 | 部署与打包 | 提供管理服务 + Caddy、可选 EasyTier 中继和 Headscale 配置；已生成 NSIS 安装包，Compose 配置已静态校验，服务镜像在 CI 通过启动与健康检查，公网部署尚未验收。 |
 
-应用内独立组网入网尚待原生与双节点验收；未实现自动剪贴板同步及富文本/图片交换、隐私屏、内嵌视频窗口和 Windows 无人值守后台服务。文件首版不支持文件夹、覆盖、跨重启续传或并发本机任务。托盘运行及登录自启要求用户会话存在，不能替代系统服务。桌面包包含自有 croc 文件辅助程序和 Moonlight 控制端。Moonlight 客户端、`resources/engines/media/sources/MoonlightSrc-6.2.0.tar.gz` 官方原始源码归档和七份根/子项目许可由同一媒体 manifest 与构建内嵌摘要覆盖；源码没有合并进 Electron。桌面包随附 Apollo 0.4.6 安装器及其驱动载荷，不会在安装 Open Remote 时自动运行。EasyTier/Tailscale 核心和虚拟网卡驱动仍需单独准备。随包 Moonlight 使用独立配置目录，不导入或改写外部 Moonlight 的配对凭据；首次通过本程序使用时需单独配对。`MEDIA_SOURCE.txt` 记录六个固定源码提交和许可原始成员映射；这些材料不等于已交付 Qt/FFmpeg/SDL/OpenSSL 等全部 Windows 依赖的对应源码、构建材料或完成发行许可审计，详见[第三方声明](THIRD_PARTY_NOTICES.md)。
+专用网络仍需独立部署和双节点验收。未实现自动剪贴板同步及富文本/图片交换、隐私屏、内嵌视频窗口和 Windows 无人值守后台服务。文件首版不支持文件夹、覆盖、跨重启续传或并发本机任务。托盘运行及登录自启要求用户会话存在，不能替代系统服务。桌面包包含自有 croc 文件辅助程序和 Moonlight 控制端。Moonlight 客户端、`resources/engines/media/sources/MoonlightSrc-6.2.0.tar.gz` 官方原始源码归档和七份根/子项目许可由同一媒体 manifest 与构建内嵌摘要覆盖；源码没有合并进 Electron。桌面包随附 Apollo 0.4.6 安装器及其驱动载荷，不会在安装 Open Remote 时自动运行。EasyTier/Tailscale 核心和虚拟网卡驱动仍需单独准备。随包 Moonlight 使用独立配置目录，不导入或改写外部 Moonlight 的配对凭据；首次通过本程序使用时需单独配对。`MEDIA_SOURCE.txt` 记录六个固定源码提交和许可原始成员映射；这些材料不等于已交付 Qt/FFmpeg/SDL/OpenSSL 等全部 Windows 依赖的对应源码、构建材料或完成发行许可审计，详见[第三方声明](THIRD_PARTY_NOTICES.md)。
 
 ## 本机开发
 
@@ -89,7 +89,9 @@ Windows 上的 `scripts/smoke-host.ts` 使用刚构建的 Electron 应用和临�
 
 `npm run smoke:installer` 仅供一次性 GitHub 托管 Windows runner 在打包后执行。它实际安装并启动生成的 EXE，复用完整桌面烟测，再核对同版本重装、普通卸载清理和保留凭据后的重新打开。脚本拒绝普通开发机及自托管 runner。[提交 1f03c7b 的 Windows CI](https://github.com/Curry1112/open-remote/actions/runs/52136104497/job/161214851673) 已通过开发态桌面 17 项、安装态桌面 18 项和安装生命周期 8 项检查，覆盖单会话操作与随包媒体资源核对。离线重开只能确认加密状态可读，服务令牌有效性需联网验证。详见[验证记录](docs/validation.md)和[安装说明](docs/deployment.md#windows-安装与数据保留)。
 
-独立的 `Network core` CI 用固定源码构建带 Windows 补丁的 EasyTier core/CLI，再验证真实 TUN/地址/路由、禁 RPC、DLL 搜索、强制终止清理及无关配置保护；owned 模式另固定 rust-tun create-only 与实际 LUID 投影。准确代码 head `6ff18b2` 已通过受保护 helper bootstrap 和十一文件 setup 各 31 个原生子例，含 restricted-medium 权限与精确清理。构建和运行脚本拒绝普通开发机与 self-hosted runner；不要伪造 runner 环境变量在现有电脑执行。桌面构建仅增加定位受保护安装的 helper 入口，EasyTier core/CLI 与驱动仍由独立 setup 提供。新流程仅在全部原生验收和清理成功后上传 `open-remote-network-windows-x64` 开发 artifact，包含本轮实际测试的 setup、固定源码/许可记录和逐文件摘要；尚待 fresh hosted 运行产生真实产物，不会直接装入桌面包。默认和旧配置继续使用现有网络，用户主动加入才走新增流程；真实 UAC/linked-token、两台隔离 Windows 互通和媒体仍须验收，见[验证记录](docs/validation.md)和[验收前置条件](docs/superpowers/plans/2026-12-08-owned-network-acceptance-prerequisites.md)。
+[Network core 单节点检查](https://github.com/Curry1112/open-remote/actions/runs/52272640117)已在一次性 Windows 环境通过。提交 `f15fb30` 的测试覆盖真实 TUN、地址与路由、无对端时等待、退出清理和受保护组件的安装、回滚与卸载。CI 上传了独立的 `open-remote-network-windows-x64` 开发包，含本次测试的 setup、来源记录、许可及文件摘要。桌面包只包含网络 broker，EasyTier 核心和驱动仍需独立部署。请勿在个人电脑上伪造 runner 环境变量运行原生验收脚本。
+
+默认及旧配置沿用现有网络。选择专用网络并保存、登录或重开后，客户端在首次同步成功时尝试自动加入。真实 UAC、双节点 DHCP、互通及中继仍需按[验收前置条件](docs/superpowers/plans/2026-12-08-owned-network-acceptance-prerequisites.md)验证。
 
 ## 网络与授权限制
 

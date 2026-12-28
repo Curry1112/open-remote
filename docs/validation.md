@@ -6,6 +6,8 @@
 
 | 编号 | 只读来源 | 采用范围 |
 | --- | --- | --- |
+| P28 | [桌面和服务 CI](https://github.com/Curry1112/open-remote/actions/runs/52272639967) 与 [移动构建](https://github.com/Curry1112/open-remote/actions/runs/52272640033) | 分支 `f15fb30` 与 CI 合并提交 `4a89667` 的 Git 树相同。服务检查、镜像、Android 和 iOS 模拟器构建通过。Windows 的 `smoke:desktop` 在确认撤销后等待已消失的分享码面板超时，后续安装检查未运行。修正脚本后，本地 Electron、回环服务与内存剪贴板完成 20 项检查，包括确认撤销后旧码返回 404、另一账号仍获批准。真实系统剪贴板和安装流程等候新一轮 Windows CI。 |
+| P27 | [Windows 网络单节点验收](https://github.com/Curry1112/open-remote/actions/runs/52272640117) | 同一 Git 树通过真实 TUN 及进程生命周期检查。`TestJoinNative` 5 项、`TestHelperFixture` 31 项、`TestSetupFixture` 31 项子例通过，无跳过。清理后复核并上传 `open-remote-network-windows-x64`。日志中的 `network-setup.exe` SHA-256 为 `f1b4b1939696d863b206345d53a8380e887fd48e95de0c833a956c1efcceed1f`。 |
 | P26 | [PR #2 Windows 安装验收](https://github.com/Curry1112/open-remote/actions/runs/52136104497/job/161214851673) | 分支提交 `1f03c7b` 与 CI 合并提交 `c0a6dc9` 的 Git 树相同。开发态桌面 **17 项**、文件 **5 组**、安装态桌面 **18 项**、安装生命周期 **8 项**均通过。两种桌面运行方式均验证申请人取消申请、双方单独结束会话。安装后逐项核对媒体清单与资源。真实 Moonlight 配对、画面、音频、输入与主机结束授权后的控制端退出仍待[双端验收](streaming-acceptance.md)。 |
 | H1 | 2026-12-02 至 2026-12-03 的既有配置会话记录 | 已返回的本机诊断、Apollo 日志与网络命令结果。会话中的建议、预期效果和“已全部调通”等总结不单独作为证据。 |
 | H2 | 2026-12-02 的 `stream_fps_comparison.md` | 两种运行状态的测试方法、汇总结果与测量限制。 |
@@ -46,7 +48,7 @@ P24 后续构建已将官方原始 `MoonlightSrc-6.2.0.tar.gz` 随包交付，�
 
 P21 修复 setup builder 的 Cargo replay 判据：`build-network-core.ps1` 已将实际复制进 payload 的 core/CLI 与 `build.json` 中的 SHA256 绑定；setup builder 再次运行 Cargo 只为收集已编译 package 的来源与许可材料，项目也明确不承诺跨构建逐字节复现。因此 replay executable 仍须来自唯一 EasyTier manifest、固定的 `target/x86_64-pc-windows-msvc/release` 输出路径，且保持完整 package ID、绝对路径、非空普通文件、唯一 core/CLI 与完整 build-finished 检查，但不再要求字节哈希等于 payload。payload 自身的 `build.json` 哈希校验未变。该边界由 P21 的内存/临时文件 fixture 覆盖；P25 已在公开仓库的 Windows hosted runner 上实际执行，但在真实 TUN/路由验收阶段失败，未进入 setup builder。
 
-本片未在当前电脑执行 Electron、组件诊断、broker/helper/core/setup、安装器或网络烟测，也未改动正在使用的 Apollo、Moonlight、EasyTier、网卡、路由、DNS 或防火墙。P25 已完成单节点 hosted 构建并在真实 TUN/IPv4/子网路由检查失败；两个独立 Windows 与专用可达 relay 尚未配置，不能用同机两个 TUN 或普通两个 hosted 作业替代。环境要求及正确 DHCP 顺序见[双节点验收前置条件](superpowers/plans/2026-12-08-owned-network-acceptance-prerequisites.md)。真实 UAC、双节点 DHCP/数据、音频键鼠及跨省性能均未验收。
+P25 的单节点检查在 TUN 地址与路由处失败，后续 P27 已通过该步骤。双节点验收需要两个独立 Windows 系统和双方可达的专用 relay。环境要求及正确 DHCP 顺序见[双节点验收前置条件](superpowers/plans/2026-12-08-owned-network-acceptance-prerequisites.md)。真实 UAC、双节点 DHCP/数据、音频键鼠及跨省性能均未验收。
 
 P19 在配对或串流启动前，先持久保存 `{serverUrl,userId,sessionId}` 使用记录；保存失败不启动媒体进程，同一运行中的活动会话仍可从配对继续串流。串流退出、手动停止、管理同步失效或重新打开 Controller 后，本地拒绝复用遗留批准；显式重新申请只重试结束准确旧 ID，服务明确返回该 ID 非 approved 后才清除此服务/账户的记录，不批量结束其他控制端会话。回归覆盖 end 失败后重开、保存失败后重试、未正常 shutdown 的重建、服务/账户隔离与注销再登录、旧退出回调不影响新 ID、保存期间撤权及同步失败恢复。SecureStore 验证旧格式缺字段默认为空列表、畸形字段拒绝且保留原文件、加密写入后重开往返。不承诺电源故障下的 fsync 持久性、追溯旧版本未记录的历史，或应用崩溃后自动终止已脱离的 Moonlight；本片未新增原生守护。
 
@@ -120,7 +122,7 @@ H2/H3 比较了同一被控主机在“UU 前台及视频进程退出”和“UU
 | 新产品真实双端媒体链路 | **尚未验收** | 需在两台设备经新 UI 完成授权、PIN 配对、应用查询、真实 Moonlight 启停、画面、音频、键鼠，以及拒绝、撤销、掉线和退出后的行为。 |
 | 现有虚拟显示应用、隐私与恢复 | **应用入口通过受控检查；实机尚未验收** | 复用最近列表中的精确 `Virtual Display`，不安装驱动或写 Apollo 管理配置。须现场确认实际采集目标，以及正常结束、撤销、断网、进程异常后的显示恢复；虚拟显示不等于物理屏隐私。详见[双端串流与虚拟显示验收](streaming-acceptance.md)。 |
 | 新产品跨省/跨运营商链路 | **尚未验收** | 需记录真实 direct/relay、两端上下行、RTT、抖动、丢包及客户端统计，按目标画质连续运行；历史近距离直连不提供此结论。 |
-| 新设备在应用内加入组网 | **源码已实现；P25 原生 TUN 验收失败，双节点待验收** | P20 覆盖 bootstrap、服务代次与状态失效、Electron join/leave、broker/helper/core Job 和实际 LUID 投影的实现及纯逻辑检查。P25 已取得本次提交的 fresh hosted core 构建结果，但在真实 TUN/IPv4/子网路由检查失败；双 Windows DHCP、互通及真实 UAC 仍缺独立环境。默认 external，不接管已有网络；不得据源码或历史 P17/P18 认定新入网已可用。 |
+| 新设备在应用内加入组网 | **P27 单节点通过，双节点待验收** | P20 覆盖服务代次、状态失效与客户端逻辑。P27 的原生加入测试覆盖受保护组件定位、授权前取消、无对端时等待与退出、Job 归属和状态写入。双 Windows DHCP 收敛、双向数据可达、直连与中继切换及真实 UAC 仍需独立环境。默认 external，保留现有网络。 |
 | 私有中继及控制面部署 | **尚未验收** | 候选 Compose 配置的静态检查不等于部署。需验证真实 TLS、注册/授权、两段中继吞吐、故障恢复、流量成本及备份恢复，且不替换既有网络。 |
 | 按用户安装、同版本覆盖、卸载与重装 | **P5 托管 Windows runner 实际通过，8 项** | 测前默认 Open Remote 数据、快捷方式及精确注册项均不存在，在含空格的专用目录静默安装；完成安装态 16 项后，离线重开、同版本覆盖、卸载保留 `state.bin`、重装重开及最终卸载均实际执行。逐字保留加密状态，通过已安装进程的 `safeStorage`、UI 和真实 IPC 核对身份/凭据/配置可读。离线读取不证明服务器令牌仍有效；普通卸载保留 AppData 与可能的 NSIS 缓存。 |
 | 登录自启、跨版本升级/回退及既有驱动共存 | **尚未验收** | 同版本覆盖不能代替跨版本迁移或回退；仍需目标 Windows 用户会话、登录自启，以及既有 Apollo、网卡、显示驱动和网络配置共存检查。安装器不包含上游组件，不能据本轮推定它们已安装或可用。 |

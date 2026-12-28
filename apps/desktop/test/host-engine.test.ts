@@ -183,12 +183,26 @@ test('controller refreshes the uninstall action after a partial change without l
   assert.equal(app.snapshot().diagnostics.host?.installed,false);
 });
 
+test('host changes explain cancellation, timeout and launcher failure without exposing the command',async t=>{
+  const {user,stage,owned}=await fixture(t);
+  const fail=(details:object,inventory:unknown=empty)=>machine(inventory,async()=>{throw Object.assign(new Error('PowerShell -EncodedCommand'),details);});
+  await assert.rejects(installBundledHost('setup.exe',user,fail({killed:true})),/安装.*超时.*仍可能/);
+  await assert.rejects(installBundledHost('setup.exe',user,fail({code:1})),error=>{
+    assert.ok(error instanceof Error);
+    assert.match(error.message,/安装.*UAC.*重新诊断/);
+    assert.doesNotMatch(error.message,/EncodedCommand/);
+    return true;
+  });
+  await stage();
+  await assert.rejects(uninstallBundledHost(user,fail({code:1223},owned)),/UAC.*取消.*卸载/);
+});
+
 test('cancelled, incomplete and failed changes preserve existing configuration',async t=>{
   const {user,root,exe,stage,owned}=await fixture(t);
   await mkdir(join(root,'config'));
   const config=join(root,'config','sunshine.conf');
   await writeFile(config,'preserve');
-  await assert.rejects(installBundledHost('setup.exe',user,machine(empty,async()=>{throw new Error('cancelled');})),/cancelled/);
+  await assert.rejects(installBundledHost('setup.exe',user,machine(empty,async()=>{throw Object.assign(new Error('cancelled'),{code:1223});})),/UAC.*取消.*安装/);
   await assert.rejects(installBundledHost('setup.exe',user,machine(empty,async()=>'')),/未找到 sunshine/);
   await writeFile(join(root,'existing.log'),'retain');
   await assert.rejects(installBundledHost('setup.exe',user,forbidden),/已有文件/);
