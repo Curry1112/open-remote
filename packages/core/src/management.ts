@@ -1,4 +1,7 @@
-import type { Device, Session, User } from './types.ts';
+import { validateProfile } from './stream-profile.ts';
+export { defaultStreamProfile, matchesEndpoint, validateProfile } from './stream-profile.ts';
+export type { StreamProfile } from './types.ts';
+import type { Device, Session, StreamProfile, User } from './types.ts';
 
 export type { Device, Session, User } from './types.ts';
 export type ManagementDevice = Omit<Device, 'online' | 'address'> & { online?: boolean; address?: string };
@@ -88,6 +91,7 @@ function session(value: unknown): Session {
   return {
     id: text(data.id, 64), deviceId: text(data.deviceId, 64), deviceName: text(data.deviceName, 100),
     address: address(data.address), network: network(data.network), requesterId: text(data.requesterId, 64),
+    ...(data.streamProfile === undefined ? {} : { streamProfile: validateProfile(data.streamProfile) }),
     requesterName: text(data.requesterName, 32), status, createdAt: timestamp(data.createdAt), updatedAt: timestamp(data.updatedAt),
   };
 }
@@ -190,6 +194,13 @@ export function createManagementClient(options: { serverUrl: string; token?: str
     async decide(sessionId: string, approve: boolean): Promise<Session> {
       if (typeof approve !== 'boolean') throw new ManagementError(0, 'Choose whether to approve the session.');
       return send(`/sessions/${encodeURIComponent(identifier(sessionId))}/decision`, 'POST', { approve }, value => session(object(value).session));
+    },
+    async sendProfile(sessionId: string, profile: StreamProfile): Promise<Session> {
+      return send(`/sessions/${encodeURIComponent(identifier(sessionId))}/stream-profile`, 'POST', { profile: validateProfile(profile) }, value => {
+        const result = session(object(value).session);
+        if (result.id !== sessionId || result.status !== 'approved' || !result.streamProfile) return invalidResponse();
+        return result;
+      });
     },
     async end(sessionId: string): Promise<Session> { return send(`/sessions/${encodeURIComponent(identifier(sessionId))}/end`, 'POST', {}, value => session(object(value).session)); },
     async logout(): Promise<void> { return send('/auth/logout', 'POST', {}, value => { if (object(value).ok !== true) return invalidResponse(); }); },

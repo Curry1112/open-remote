@@ -115,3 +115,49 @@ test('real server hostnames with trailing dots and underscores round-trip throug
     await owner.api.end(session.id);
   }
 });
+
+test('changing an external endpoint ends active grants and requests, but renaming keeps them', async t => {
+  const f = await fixture(t);
+  const owner = await f.account('owner'), guest = await f.account('guest');
+  const { device } = await f.host(owner.token);
+  const patch = async (payload: object) => {
+    const result = await f.app.inject({ method: 'PATCH', url: '/v1/devices/' + device.id, headers: auth(owner.token), payload });
+    assert.equal(result.statusCode, 200);
+  };
+  await guest.api.claim((await owner.api.share(device.id)).code);
+  const pending = await owner.api.request(device.id);
+  const approved = await owner.api.decide((await guest.api.request(device.id)).id, true);
+  await patch({ name: 'Renamed', address: approved.address, network: approved.network });
+  assert.deepEqual(await owner.api.sessions(), [approved, pending]);
+  await patch({ address: '100.64.0.11' });
+  assert.deepEqual((await owner.api.sessions()).map(s => [s.status, s.address]), [['ended', approved.address], ['ended', pending.address]]);
+  await assert.rejects(owner.api.decide(pending.id, true), (e: unknown) => e instanceof ManagementError && e.status === 409);
+  const next = await guest.api.request(device.id);
+  assert.equal(next.address, '100.64.0.11');
+  assert.equal((await guest.api.sessions())[0].id, next.id);
+  await patch({ network: 'manual' });
+  assert.equal((await guest.api.sessions())[0].status, 'ended');
+});
+
+test('stream settings are private to the approved requester and validated by the service', async t => {
+  const f = await fixture(t);
+  const owner = await f.account('owner'), guest = await f.account('guest'), other = await f.account('other');
+  const { device, deviceToken } = await f.host(owner.token);
+  await guest.api.claim((await owner.api.share(device.id)).code);
+  const { id } = await owner.api.decide((await guest.api.request(device.id)).id, true);
+  const profile = { app: 'Desktop', resolution: '1920x1080', fps: 60, bitrate: 20, codec: 'auto', fullscreen: true };
+  const post = (token: string, fields = {}) => f.app.inject({ method: 'POST', url: '/v1/sessions/' + id + '/stream-profile',
+    headers: auth(token), payload: { profile: { ...profile, ...fields } } });
+  for (const token of [owner.token, other.token]) assert.equal((await post(token)).statusCode, 404);
+  assert.equal((await post(deviceToken)).statusCode, 401);
+  for (const invalid of [{ fps: 17 }, { app: '--quit' }, { bitrate: 151 }, { codec: 'invalid' }, { fullscreen: 1 }]) {
+    assert.equal((await post(guest.token, invalid)).statusCode, 400);
+  }
+  assert.equal((await post(guest.token)).statusCode, 200);
+  assert.deepEqual((await guest.api.sessions())[0].streamProfile, profile);
+  assert.equal((await owner.api.sessions())[0].streamProfile, undefined);
+  f.advance(45_000);
+  assert.equal((await post(guest.token)).statusCode, 409);
+  await owner.api.end(id);
+  assert.equal((await guest.api.sessions())[0].streamProfile, undefined);
+});

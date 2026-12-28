@@ -1,9 +1,15 @@
 import { normalizeServiceUrl } from '@open-remote/core/management';
+import { validateStreamProfile, type StreamProfile } from './stream-profile';
 
 export interface Credentials { serverUrl: string; token: string }
 export interface CredentialStore {
   read(): Promise<Credentials | null>;
   write(credentials: Credentials): Promise<void>;
+  clear(): Promise<void>;
+}
+export interface StreamProfileStore {
+  read(): Promise<StreamProfile | null>;
+  write(profile: StreamProfile): Promise<void>;
   clear(): Promise<void>;
 }
 export interface SecureStorage {
@@ -14,6 +20,7 @@ export interface SecureStorage {
 }
 
 const key = 'open-remote.credentials.v1';
+const profileKey = 'open-remote-stream-profile-v1';
 
 export function createCredentialStore(native: SecureStorage, options: { allowLocalHttp?: boolean } = {}): CredentialStore {
   async function available() {
@@ -48,6 +55,29 @@ export function createCredentialStore(native: SecureStorage, options: { allowLoc
     async clear() {
       await available();
       await native.deleteItemAsync(key);
+    },
+  };
+}
+
+export function createStreamProfileStore(native: SecureStorage): StreamProfileStore {
+  async function available() {
+    if (!await native.isAvailableAsync()) throw new Error('系统安全存储不可用，无法保存画质设置。');
+  }
+  return {
+    async read() {
+      await available();
+      const record = await native.getItemAsync(profileKey);
+      if (record === null) return null;
+      try { return validateStreamProfile(JSON.parse(record)); }
+      catch { await native.deleteItemAsync(profileKey); return null; }
+    },
+    async write(profile) {
+      await available();
+      await native.setItemAsync(profileKey, JSON.stringify(validateStreamProfile(profile)));
+    },
+    async clear() {
+      await available();
+      await native.deleteItemAsync(profileKey);
     },
   };
 }

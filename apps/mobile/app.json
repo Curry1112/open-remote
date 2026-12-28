@@ -8,11 +8,16 @@
     "platforms": ["android", "ios"],
     "ios": {
       "bundleIdentifier": "org.openremote.mobile",
-      "supportsTablet": true
+      "supportsTablet": true,
+      "infoPlist": {
+        "UIRequiresFullScreen": false,
+        "UISupportedInterfaceOrientations~ipad": ["UIInterfaceOrientationPortrait", "UIInterfaceOrientationPortraitUpsideDown", "UIInterfaceOrientationLandscapeLeft", "UIInterfaceOrientationLandscapeRight"]
+      }
     },
     "android": {
       "package": "org.openremote.mobile",
-      "permissions": []
+      "permissions": [],
+      "resizeableActivity": true
     },
     "plugins": ["expo-secure-store"]
   }

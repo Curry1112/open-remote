@@ -15,7 +15,7 @@ try {
   const shim = join(tests, 'native-shim.tsx');
   await build({ entryPoints: [join(tests, 'App.test.tsx'), join(tests, 'credentials.test.ts')], outdir: folder,
     outExtension: { '.js': '.mjs' }, bundle: true, platform: 'node', format: 'esm', jsx: 'automatic',
-    alias: { react, 'expo/fetch': shim, 'react-native': shim, 'react-native-safe-area-context': shim, 'expo-secure-store': shim, 'expo-clipboard': shim },
+    alias: { react, 'expo/fetch': shim, expo: shim, 'react-native': shim, 'react-native-safe-area-context': shim, 'expo-secure-store': shim, 'expo-clipboard': shim },
     banner: { js: `import { createRequire } from 'node:module'; const require = createRequire(${JSON.stringify(join(mobile, 'package.json'))});` },
   });
   const result = spawnSync(process.execPath, ['--test', '--test-force-exit', join(folder, 'App.test.mjs'), join(folder, 'credentials.test.mjs')], { stdio: 'inherit' });

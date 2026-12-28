@@ -3,6 +3,8 @@ import { isIP } from 'node:net';
 import { promisify } from 'node:util';
 import Fastify, { type FastifyRequest } from 'fastify';
 import rateLimit from '@fastify/rate-limit';
+import { validateProfile } from '../../../packages/core/src/stream-profile.ts';
+import type { StreamProfile } from '../../../packages/core/src/types.ts';
 import { openDatabase } from './database.js';
 import { validateNetworkBootstrap, type NetworkBootstrap } from '../../../packages/core/src/network-bootstrap.ts';
 
@@ -112,6 +114,7 @@ export async function createApp(options: { databasePath: string; inviteCode: str
   const get = <T>(sql: string, ...values: DbValue[]) => db.prepare(sql).get(...values) as T | undefined;
   const all = <T>(sql: string, ...values: DbValue[]) => db.prepare(sql).all(...values) as T[];
   const run = (sql: string, ...values: DbValue[]) => { db.prepare(sql).run(...values); };
+  const streamProfiles = new Map<string, StreamProfile>();
   const clipboard = new Map<string, ClipboardEntry>();
   const files = new Map<string, FileEntry>();
   function transaction<T>(fn: () => T): T {
@@ -130,10 +133,11 @@ export async function createApp(options: { databasePath: string; inviteCode: str
       lastSeen: d.last_seen === null ? null : iso(d.last_seen), createdAt: iso(d.created_at),
       networkGeneration: d.network_generation, networkSequence: d.network_sequence };
   }
-  function sessionView(s: SessionRow) {
+  function sessionView(s: SessionRow, viewer?: string) {
+    const streamProfile = s.requester_id === viewer && s.status === 'approved' ? streamProfiles.get(s.id) : undefined;
     return { id: s.id, deviceId: s.device_id, requesterId: s.requester_id, requesterName: s.requester_name,
       status: s.status, createdAt: iso(s.created_at), updatedAt: iso(s.updated_at),
-      deviceName: s.device_name, address: s.address, network: s.network };
+      deviceName: s.device_name, address: s.address, network: s.network, ...(streamProfile && { streamProfile }) };
   }
   function bearer(request: FastifyRequest) {
     const match = /^Bearer ((?:usr|dev)_[A-Za-z0-9_-]{43})$/i.exec(request.headers.authorization ?? '');
@@ -176,6 +180,7 @@ export async function createApp(options: { databasePath: string; inviteCode: str
   function setSessionStatus(s: SessionRow, status: SessionRow['status'], actor: Actor, action: string) {
     run('UPDATE sessions SET status = ?, updated_at = ? WHERE id = ?', status, now(), s.id);
     if (status !== 'approved') {
+      streamProfiles.delete(s.id);
       for (const message of clipboard.values()) if (message.sessionId === s.id) clipboard.delete(message.id);
       for (const transfer of files.values()) if (transfer.sessionId === s.id && activeFile(transfer)) setFileStatus(transfer, 'cancelled', actor, s);
     }
@@ -335,6 +340,12 @@ export async function createApp(options: { databasePath: string; inviteCode: str
   }
 
   const app = Fastify({ trustProxy, bodyLimit: 16 * 1024, ajv: { customOptions: { removeAdditional: false, coerceTypes: false } } });
+  // Older servers kept active sessions when an external device changed its endpoint.
+  app.addHook('onReady', async () => transaction(() => {
+    const stale = all<SessionRow>(`${sessionSelect} WHERE s.status IN ('pending','approved')
+      AND (s.address <> d.address OR s.network <> d.network)`);
+    for (const session of stale) setSessionStatus(session, 'ended', { type: 'system', id: 'server' }, 'session.ended');
+  }));
   const clipboardCleanup = setInterval(() => { expireClipboard(); expireFiles(); }, 10_000);
   clipboardCleanup.unref();
   app.addHook('onClose', async () => { clearInterval(clipboardCleanup); clipboard.clear(); files.clear(); db.close(); });
@@ -422,7 +433,9 @@ export async function createApp(options: { databasePath: string; inviteCode: str
     if (!name) throw new ApiError(400, 'Device name is required');
     if (owned(device) && (input.address !== undefined || input.network !== undefined)) throw new ApiError(409, 'Owned network settings are managed by the running join');
     transaction(() => {
-      run('UPDATE devices SET name = ?, address = ?, network = ? WHERE id = ?', name, input.address ?? device.address, input.network ?? device.network, device.id);
+      const address = input.address ?? device.address, network = input.network ?? device.network;
+      if (address !== device.address || network !== device.network) endDeviceSessions(device.id, userActor(user.id), false);
+      run('UPDATE devices SET name = ?, address = ?, network = ? WHERE id = ?', name, address, network, device.id);
       audit('device.updated', userActor(user.id), [user.id], device.id);
     });
     return { device: deviceView(get<DeviceRow>('SELECT * FROM devices WHERE id = ?', device.id)!) };
@@ -461,7 +474,7 @@ export async function createApp(options: { databasePath: string; inviteCode: str
       run('UPDATE devices SET last_seen = ? WHERE id = ?', now(), device.id);
     }
     return { device: deviceView(get<DeviceRow>('SELECT * FROM devices WHERE id = ?', device.id)!),
-      requests: all<SessionRow>(`${sessionSelect} WHERE s.device_id = ? AND s.status = 'pending' ORDER BY s.created_at`, device.id).map(sessionView) };
+      requests: all<SessionRow>(`${sessionSelect} WHERE s.device_id = ? AND s.status = 'pending' ORDER BY s.created_at`, device.id).map(s => sessionView(s)) };
   });
   app.post<{ Params: Params; Body: { expectedGeneration: number } }>('/v1/devices/:id/network/begin', {
     schema: { params: idParams, body: objectSchema({ expectedGeneration: { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER } }, ['expectedGeneration']) },
@@ -525,7 +538,7 @@ export async function createApp(options: { databasePath: string; inviteCode: str
     const ownedIds = all<{ id: string }>(`SELECT DISTINCT d.id FROM devices d LEFT JOIN sessions s ON s.device_id = d.id
       WHERE d.deleted_at IS NULL AND d.network_generation IS NOT NULL AND (d.owner_id = ? OR s.requester_id = ?)`, user.id, user.id);
     for (const device of ownedIds) expireOwnedLease(device.id);
-    return { sessions: all<SessionRow>(`${sessionSelect} WHERE s.requester_id = ? OR d.owner_id = ? ORDER BY s.created_at DESC, s.rowid DESC`, user.id, user.id).map(sessionView) };
+    return { sessions: all<SessionRow>(`${sessionSelect} WHERE s.requester_id = ? OR d.owner_id = ? ORDER BY s.created_at DESC, s.rowid DESC`, user.id, user.id).map(s => sessionView(s, user.id)) };
   });
   app.post<{ Body: { deviceId: string } }>('/v1/sessions', {
     config: { rateLimit: { max: 30, timeWindow: '1 minute', keyGenerator: request => requireUser(request).id } },
@@ -553,13 +566,32 @@ export async function createApp(options: { databasePath: string; inviteCode: str
     if (target) expireOwnedLease(target.id);
     session = sessionById(request.params.id); const actor = sessionActor(request, session, false);
     if (session.status !== 'pending') throw new ApiError(409, 'Session is no longer pending');
-    if (request.body.approve && target && owned(target)) {
+    if (request.body.approve && target) {
       const current = get<DeviceRow>('SELECT * FROM devices WHERE id = ?', target.id)!;
       if (!deviceView(current).online || current.address !== session.address || current.network !== session.network) throw new ApiError(409, 'Session address is no longer available');
     }
     const status = request.body.approve ? 'approved' : 'rejected';
     transaction(() => setSessionStatus(session, status, actor, `session.${status}`));
     return { session: sessionView(sessionById(session.id)) };
+  });
+  app.post<{ Params: Params; Body: { profile: unknown } }>('/v1/sessions/:id/stream-profile', {
+    bodyLimit: 2048, schema: { params: idParams, body: objectSchema({ profile: { type: 'object' } }, ['profile']) },
+  }, async request => {
+    const user = requireUser(request);
+    const initial = sessionById(request.params.id);
+    if (user.id !== initial.requester_id) throw new ApiError(404, 'Session not found');
+    expireOwnedLease(initial.device_id);
+    const session = sessionById(initial.id);
+    const device = get<DeviceRow>('SELECT * FROM devices WHERE id = ? AND deleted_at IS NULL', session.device_id);
+    if (session.status !== 'approved' || !device || !deviceView(device).online || session.address !== device.address || session.network !== device.network) {
+      throw new ApiError(409, 'Session is unavailable');
+    }
+    let profile: StreamProfile;
+    try { profile = validateProfile(request.body.profile); }
+    catch { throw new ApiError(400, 'Invalid stream profile'); }
+    if (!streamProfiles.has(session.id) && streamProfiles.size >= 512) throw new ApiError(429, 'Too many stream profiles');
+    streamProfiles.set(session.id, profile);
+    return { session: sessionView(session, user.id) };
   });
   app.post<{ Params: Params }>('/v1/sessions/:id/end', { schema: { params: idParams } }, async request => {
     expirePending(); const session = sessionById(request.params.id); const actor = sessionActor(request, session, true);

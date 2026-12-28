@@ -11,7 +11,7 @@ const device = (id = 'workstation', overrides = {}) => ({ id, name: `设备-${id
   address: '100.64.0.20', network: 'tailscale', ownerId: owner.id, online: true, lastSeen: '2026-12-10T00:00:00Z',
   createdAt: '2026-12-10T00:00:00Z', networkGeneration: null, networkSequence: 0, ...overrides });
 const session = (id = 'session-1', overrides = {}) => ({ id, deviceId: 'workstation', deviceName: '工作站',
-  address: '100.64.0.10', network: 'tailscale', requesterId: guest.id, requesterName: guest.username,
+  address: '100.64.0.20', network: 'tailscale', requesterId: guest.id, requesterName: guest.username,
   status: 'pending', createdAt: '2026-12-10T00:00:00Z', updatedAt: '2026-12-10T00:00:00Z', ...overrides });
 function deferred<T>() { let resolve!: (value: T) => void; let reject!: (error: unknown) => void;
   const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; }
@@ -20,6 +20,7 @@ function fixture(options: { saved?: boolean; user?: typeof owner } = {}) {
   const user = options.user ?? owner;
   let devices = [device()]; let sessions: ReturnType<typeof session>[] = [];
   let stored: unknown = options.saved ? { serverUrl: 'https://remote.example', token: 'saved-token' } : null;
+  let storedProfile: unknown = null;
   const client = {
     async login(input: unknown) { calls.push({ method: 'login', args: input }); return { token: 'new-token', user }; },
     async register(input: unknown) { calls.push({ method: 'register', args: input }); return { token: 'new-token', user }; },
@@ -30,6 +31,10 @@ function fixture(options: { saved?: boolean; user?: typeof owner } = {}) {
     async claim(code: string) { calls.push({ method: 'claim', args: code }); const claimed = device('claimed', { ownerId: 'another-owner' }); devices = [...devices, claimed]; return claimed; },
     async request(id: string) { calls.push({ method: 'request', args: id }); const item = session('requested', { requesterId: user.id }); sessions = [item]; return item; },
     async decide(id: string, approve: boolean) { calls.push({ method: 'decide', args: [id, approve] }); return session(id, { status: approve ? 'approved' : 'rejected' }); },
+    async sendProfile(id: string, profile: unknown) {
+      calls.push({ method: 'sendProfile', args: [id, profile] });
+      return session(id, { status: 'approved', streamProfile: profile });
+    },
     async end(id: string) { calls.push({ method: 'end', args: id }); return session(id, { status: 'ended' }); },
     async logout() { calls.push({ method: 'logout' }); },
   };
@@ -40,10 +45,16 @@ function fixture(options: { saved?: boolean; user?: typeof owner } = {}) {
       async write(value: unknown) { calls.push({ method: 'write', args: value }); stored = value; },
       async clear() { calls.push({ method: 'clear' }); stored = null; },
     },
+    streamProfile: {
+      async read() { calls.push({ method: 'readProfile' }); return storedProfile; },
+      async write(value: unknown) { calls.push({ method: 'writeProfile', args: value }); storedProfile = value; },
+      async clear() { calls.push({ method: 'clearProfile' }); storedProfile = null; },
+    },
     async copyAddress(value: string) { calls.push({ method: 'copy', args: value }); },
+    async openMoonlight(name: string, app: string) { calls.push({ method: 'openMoonlight', args: [name, app] }); return true; },
   };
   return { calls, client, services, setDevices(value: typeof devices) { devices = value; },
-    setSessions(value: typeof sessions) { sessions = value; }, getStored: () => stored };
+    setSessions(value: typeof sessions) { sessions = value; }, getStored: () => stored, getProfile: () => storedProfile };
 }
 type Fixture = ReturnType<typeof fixture>;
 async function render(f: Fixture) { let ui!: ReactTestRenderer; await act(async () => { ui = create(<App services={f.services as never} />); }); return ui; }
@@ -88,14 +99,14 @@ test('owners display server-issued share codes and guests can claim with an ente
 });
 
 test('visible action names remain in their accessible labels for voice control', async () => {
-  const f = fixture({ saved: true }); f.setSessions([session('approved', { status: 'approved' })]); const ui = await render(f);
+  const f = fixture({ saved: true }); f.setSessions([session('approved', { status: 'approved', requesterId: owner.id })]); const ui = await render(f);
   const check = (id: string) => {
     const button = host(ui, 'Pressable', { testID: id })[0]; assert.ok(button, `Missing button ${id}`);
     const visible = button.findAll(node => node.type === 'Text').map(node => node.children.join('')).join('');
     assert.ok(visible.length > 0); assert.ok(button.props.accessibilityLabel.includes(visible), `${id}: ${button.props.accessibilityLabel} must contain ${visible}`);
   };
   try {
-    check('request-workstation'); check('share-workstation');
+    check('view-workstation'); check('share-workstation');
     await press(ui, 'tab-sessions'); check('copy-approved'); check('end-approved');
   } finally { await dispose(ui); }
 });
@@ -114,8 +125,8 @@ test('requesters cannot approve and unrelated sessions cannot be ended', async (
   await press(ui, 'end-own'); await dispose(ui);
 });
 
-test('copy uses the approved session snapshot, never the current device address', async () => {
-  const f = fixture({ saved: true }); f.setSessions([session('approved', { status: 'approved', address: '100.64.0.10' })]);
+test('requester can copy a matching approved session snapshot', async () => {
+  const f = fixture({ saved: true, user: guest }); f.setDevices([device('workstation', { address: '100.64.0.10' })]); f.setSessions([session('approved', { status: 'approved', address: '100.64.0.10' })]);
   const ui = await render(f); await press(ui, 'tab-sessions'); await press(ui, 'copy-approved');
   assert.deepEqual(f.calls.filter(c => c.method === 'copy').map(c => c.args), ['100.64.0.10']);
   assert.match(text(ui), /Moonlight/); assert.match(text(ui), /VPN/); assert.match(text(ui), /配对/); await dispose(ui);
@@ -207,7 +218,7 @@ test('leaving the devices tab clears the visible share code', async () => {
 });
 
 import { defaultServices } from '../src/services';
-import { nativeFetchCalls, setNativeFetchResponse } from './native-shim';
+import { dimensions, Linking, Platform, nativeFetchCalls, nativeModules, setNativeFetchResponse } from './native-shim';
 test('default native services inject the Expo transport with redirects forbidden', async () => {
   const original = globalThis.fetch; let globalCalls = 0;
   const nativeUser = { id: 'owner', username: 'lin' };
@@ -249,7 +260,150 @@ test('HTTP 401 from an authenticated initial list still clears the newly saved a
 });
 
 test('an expired claim code preserves existing approved sessions and the signed-in account', async () => {
-  const f = fixture({ saved: true }); f.setSessions([session('approved', { status: 'approved' })]); f.client.claim = async () => { throw Object.assign(new Error('expired share code'), { status: 410 }); };
+  const f = fixture({ saved: true, user: guest }); f.setSessions([session('approved', { status: 'approved' })]); f.client.claim = async () => { throw Object.assign(new Error('expired share code'), { status: 410 }); };
   const ui = await render(f); await fill(ui, '设备分享码', 'EXPIRED-CODE'); await press(ui, 'claim'); assert.ok(f.getStored());
   await press(ui, 'tab-sessions'); assert.equal(host(ui, 'Pressable', { testID: 'copy-approved' }).length, 1); await dispose(ui);
+});
+
+test('mobile connection settings persist validated quality preferences', async () => {
+  const f = fixture({ saved: true }); const ui = await render(f);
+  await press(ui, 'tab-settings');
+  await fill(ui, '主机应用名称', 'Steam Big Picture');
+  await press(ui, 'resolution-2560x1440'); await press(ui, 'fps-120'); await fill(ui, '视频码率 · Mbps', '35'); await press(ui, 'codec-hevc');
+  await press(ui, 'save-stream-profile');
+  assert.deepEqual(f.getProfile(), { app: 'Steam Big Picture', resolution: '2560x1440', fps: 120, bitrate: 35, codec: 'hevc', fullscreen: true });
+  assert.match(text(ui), /设置已保存|偏好已保存/);
+  await dispose(ui);
+});
+
+test('approved mobile sessions copy the bound address and attempt to open Moonlight', async () => {
+  const f = fixture({ saved: true, user: guest }); f.setSessions([session('approved', { status: 'approved' })]); const ui = await render(f);
+  await press(ui, 'tab-sessions'); await press(ui, 'stream-approved');
+  assert.deepEqual(f.calls.filter(call => ['copy', 'openMoonlight'].includes(call.method)).map(call => call.method), ['copy', 'openMoonlight']);
+  assert.match(text(ui), /打开 Moonlight/); await dispose(ui);
+});
+
+test('unavailable Android and iOS launchers preserve the copied address and explain manual opening', async t => {
+  const openURL = t.mock.method(Linking, 'openURL', async () => { throw new Error('No handler'); });
+  for (const os of ['android', 'ios']) {
+    Platform.OS = os;
+    const f = fixture({ saved: true, user: guest });
+    f.services.openMoonlight = defaultServices.openMoonlight;
+    f.setSessions([session('one', { status: 'approved' })]);
+    const ui = await render(f);
+    try {
+      await press(ui, 'tab-sessions'); await press(ui, 'stream-one');
+      assert.deepEqual(f.calls.filter(c => c.method === 'copy').map(c => c.args), [device().address]);
+      assert.match(text(ui), /地址已复制。请手动打开 Moonlight/);
+      assert.deepEqual(openURL.mock.calls.map(call => call.arguments), os === 'ios' ? [['moonlight://']] : []);
+    } finally { Platform.OS = 'ios'; await dispose(ui); }
+  }
+});
+
+test('a host managing guest approvals cannot start or copy their streams', async () => {
+  const f = fixture({ saved: true }); f.setSessions([session('guest', { status: 'approved' })]);
+  const ui = await render(f); await press(ui, 'tab-sessions');
+  for (const id of ['stream-guest', 'copy-guest', 'send-profile-guest']) assert.equal(host(ui, 'Pressable', { testID: id }).length, 0);
+  await press(ui, 'end-guest'); await dispose(ui);
+});
+
+for (const action of ['copy', 'stream', 'send-profile']) test(action + ' rechecks authorization and endpoint before acting', async () => {
+  for (const reason of ['ended', 'offline', 'address', 'network', 'requester', 'removed']) {
+    const f = fixture({ saved: true, user: guest });
+    f.setSessions([session('one', { status: 'approved' })]);
+    const ui = await render(f); await press(ui, 'tab-sessions');
+    if (reason === 'ended') f.setSessions([session('one', { status: 'ended' })]);
+    if (reason === 'offline') f.setDevices([device('workstation', { online: false })]);
+    if (reason === 'address') f.setDevices([device('workstation', { address: '100.64.0.99' })]);
+    if (reason === 'network') f.setDevices([device('workstation', { network: 'manual' })]);
+    if (reason === 'requester') f.setSessions([session('one', { status: 'approved', requesterId: owner.id })]);
+    if (reason === 'removed') f.setDevices([]);
+    await press(ui, action + '-one');
+    assert.equal(f.calls.some(c => ['copy', 'openMoonlight', 'sendProfile'].includes(c.method)), false, reason);
+    assert.equal(host(ui, 'Pressable', { testID: action + '-one' }).length, 0);
+    await dispose(ui);
+  }
+});
+
+test('invalid bitrate text stays editable and produces a local error', async () => {
+  const f = fixture({ saved: true }); const ui = await render(f); await press(ui, 'tab-settings');
+  for (const value of ['', 'abc', '1e2', '1.5', '0', '151']) {
+    await fill(ui, '视频码率 · Mbps', value);
+    assert.equal(host(ui, 'TextInput', { accessibilityLabel: '视频码率 · Mbps' })[0].props.value, value);
+    await press(ui, 'save-stream-profile'); assert.equal(f.getProfile(), null);
+    assert.match(host(ui, 'Text', { accessibilityRole: 'alert' })[0].children.join(''), /码率/);
+  }
+  await dispose(ui);
+});
+
+test('restoring a preference late cannot overwrite a new edit', async () => {
+  const f = fixture({ saved: true }); const read = deferred<unknown>(); f.services.streamProfile.read = () => read.promise;
+  const ui = await render(f); await press(ui, 'tab-settings'); await fill(ui, '主机应用名称', '  Game  ');
+  await act(async () => read.resolve({ app: 'Old', bitrate: 44, fps: 30, resolution: '1280x720', codec: 'auto', fullscreen: true }));
+  await press(ui, 'save-stream-profile');
+  assert.equal((f.getProfile() as { app: string }).app, '  Game  '); await dispose(ui);
+});
+
+test('Android hands off the paired name and exact app, with separate explicit Windows delivery', async () => {
+  Platform.OS = 'android';
+  const f = fixture({ saved: true, user: guest });
+  const laptop = device('laptop', { address: '100.64.0.21' });
+  f.setDevices([device(), laptop]);
+  f.setSessions([session('one', { status: 'approved' }), session('two', { status: 'approved', deviceId: laptop.id, address: laptop.address })]);
+  nativeModules.MoonlightLauncher = { open: f.services.openMoonlight };
+  f.services.openMoonlight = defaultServices.openMoonlight;
+  const ui = await render(f);
+  try {
+    await press(ui, 'tab-settings'); await fill(ui, '主机应用名称', ' 游戏 '); await press(ui, 'fps-90');
+    await press(ui, 'save-stream-profile'); await press(ui, 'tab-sessions');
+    await fill(ui, 'Moonlight 已配对主机名（选填）', 'My PC');
+    assert.match(text(ui), /重名时请留空/);
+    await press(ui, 'stream-two'); await press(ui, 'stream-one');
+    assert.deepEqual(f.calls.filter(c => c.method === 'copy').map(c => c.args), [laptop.address, device().address]);
+    assert.deepEqual(f.calls.filter(c => c.method === 'openMoonlight').map(c => c.args), [['', ' 游戏 '], ['My PC', ' 游戏 ']]);
+    assert.equal(f.calls.some(c => c.method === 'sendProfile'), false);
+    await press(ui, 'send-profile-one');
+    assert.deepEqual(f.calls.find(c => c.method === 'sendProfile')?.args, ['one', f.getProfile()]);
+    assert.match(text(ui), /按移动端设置串流/);
+  } finally { delete nativeModules.MoonlightLauncher; Platform.OS = 'ios'; await dispose(ui); }
+});
+
+test('revocation during the clipboard write prevents opening the player, even after reapproval', async () => {
+  const f = fixture({ saved: true, user: guest });
+  f.setSessions([session('one', { status: 'approved' })]);
+  const ui = await render(f);
+  try {
+    await press(ui, 'tab-sessions');
+    const write = deferred<void>();
+    f.services.copyAddress = () => write.promise;
+    let launch!: Promise<void>;
+    await act(async () => { launch = host(ui, 'Pressable', { testID: 'stream-one' })[0].props.onPress(); });
+    f.setSessions([session('one', { status: 'ended' }), session('two', { status: 'approved' })]);
+    await act(async () => { write.resolve(); await launch; });
+    assert.equal(f.calls.some(call => call.method === 'openMoonlight'), false);
+    assert.equal(host(ui, 'Pressable', { testID: 'stream-one' }).length, 0);
+    assert.equal(host(ui, 'Pressable', { testID: 'stream-two' }).length, 1);
+  } finally { await dispose(ui); }
+});
+
+test('logout during verification prevents copying and launching', async () => {
+  const f = fixture({ saved: true, user: guest }); f.setSessions([session('one', { status: 'approved' })]);
+  const ui = await render(f); await press(ui, 'tab-sessions');
+  const pending = deferred<ReturnType<typeof device>[]>(); f.client.devices = () => pending.promise;
+  await act(async () => { host(ui, 'Pressable', { testID: 'stream-one' })[0].props.onPress(); });
+  await press(ui, 'logout'); await act(async () => pending.resolve([device()]));
+  assert.equal(f.calls.some(c => ['copy', 'openMoonlight'].includes(c.method)), false); await dispose(ui);
+});
+
+test('phone rotation, tablet and narrow split views recompute the device grid in place', async () => {
+  const f = fixture({ saved: true }); const ui = await render(f);
+  try {
+    for (const [width, height] of [[390, 844], [844, 390], [699, 1024], [700, 1024], [1194, 834], [507, 768]]) {
+      Object.assign(dimensions, { width, height });
+      await act(async () => ui.update(<App services={f.services as never} />));
+      const cards = host(ui, 'View', {}).filter(n => Array.isArray(n.props.style) && n.props.style.some((style: any) => style?.width === '48%'));
+      assert.equal(cards.length, width >= 700 ? 1 : 0);
+      assert.match(text(ui), width > height ? /横屏/ : /竖屏/);
+    }
+  } finally { Object.assign(dimensions, { width: 390, height: 844 }); await dispose(ui); }
 });

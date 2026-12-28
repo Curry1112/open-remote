@@ -1,8 +1,8 @@
 import {randomInt,randomUUID} from 'node:crypto';
 import {platform} from 'node:os';
 import {basename} from 'node:path';
-import {moonlightArgs,validateAddress,validateConfig} from '@open-remote/core';
-import type {AuditEvent,ClipboardMessage,Device,Diagnostics,FileTask,FileTransfer,LocalConfig,LocalState,Session,User} from '@open-remote/core';
+import {matchesEndpoint,moonlightArgs,validateAddress,validateConfig,validateProfile} from '@open-remote/core';
+import type {AuditEvent,ClipboardMessage,Device,Diagnostics,FileTask,FileTransfer,LocalConfig,LocalState,Session,StreamProfile,User} from '@open-remote/core';
 import type {StoredState} from '../../../packages/core/src/secure-store.ts';
 import type {FileCredentials,FileEngine} from './file-engine.ts';
 import {NetworkEngineError,networkErrorMessage,type NetworkEngine,type NetworkObservation} from './network-engine.ts';
@@ -141,10 +141,10 @@ export class Controller {
       if(job) {
         const session=sessions.find(s=>s.id===job.view.sessionId&&s.status==='approved');
         const transfer=this.files.find(f=>f.id===job.transfer?.id&&f.direction===job.view.direction);
-        if(!session||!devices.some(d=>this.bound(session,d))||
+        if(!session||!devices.some(d=>matchesEndpoint(session,d))||
           (observedFile&&observedFile===job.transfer?.id&&(!transfer||!['offered','transferring'].includes(transfer.status))))this.abortFile();
       }
-      if(this.activeSessionId&&!sessions.some(s=>s.id===this.activeSessionId&&s.status==='approved'&&devices.some(d=>this.bound(s,d))))this.terminate();
+      if(this.activeSessionId&&!sessions.some(s=>s.id===this.activeSessionId&&s.status==='approved'&&devices.some(d=>matchesEndpoint(s,d))))this.terminate();
       const records=this.saved.consumedSessions??[];
       const retained=records.filter(record=>record.serverUrl!==serverUrl||record.userId!==userId||!confirmedEnded.has(record.sessionId));
       if(retained.length!==records.length) {this.saved.consumedSessions=retained;await this.options.store.save(this.saved);}
@@ -251,13 +251,9 @@ export class Controller {
     const session=this.sessions.find(s=>s.deviceId===id&&s.requesterId===this.saved.user?.id&&s.status==='approved');
     if(!this.connected||!device||!session)throw new Error('请先申请连接，并等待被控端批准。');
     if(!device.online)throw new Error('被控设备离线');
-    if(!this.bound(session,device))throw new Error('会话地址已失效，请重新申请连接。');
+    if(!matchesEndpoint(session,device))throw new Error('会话地址已失效，请重新申请连接。');
     validateAddress(device.address);
     return {device,session};
-  }
-  private bound(session:Session,device:Device):boolean {
-    return device.id===session.deviceId&&device.online&&
-      (device.networkGeneration===null||(session.address===device.address&&session.network===device.network));
   }
   private moonlight():string {
     const component=this.diagnostics.components.find(c=>c.id==='moonlight'&&c.installed);
@@ -276,11 +272,15 @@ export class Controller {
     const output=options?await this.options.execute(file,args,20_000,options):await this.options.execute(file,args,20_000);
     return output.split(/\r?\n/).filter(line=>line.trim().length>0);
   }
-  private async launch(id:string,kind:'pair'|'stream'):Promise<LocalState> {
+  private async launch(id:string,kind:'pair'|'stream',mobile?:{sessionId:string;profile:StreamProfile}):Promise<LocalState> {
     if(this.child)throw new Error('请先结束当前配对或串流');
     const {device,session}=await this.approved(id);
     const pin=kind==='pair'?String(randomInt(1000,10000)):undefined;
-    const args=moonlightArgs(kind,device.address,this.saved.config.profile);
+    if(mobile!==undefined&&(!mobile||session.id!==mobile.sessionId||!session.streamProfile||
+      JSON.stringify(validateProfile(mobile.profile))!==JSON.stringify(validateProfile(session.streamProfile)))) {
+      throw new Error('移动端设置或会话已变化，请刷新后重新确认。');
+    }
+    const args=moonlightArgs(kind,device.address,mobile?session.streamProfile:this.saved.config.profile);
     if(pin)args.push('--pin',pin);
     const executable=this.moonlight();
     const processOptions=await this.moonlightOptions();
@@ -293,8 +293,7 @@ export class Controller {
     try {
       await this.options.store.save(this.saved);
       if(this.saved.config.serverUrl!==record.serverUrl||this.saved.user?.id!==record.userId||!this.connected||this.activeSessionId!==session.id||
-        !this.sessions.some(item=>item.id===session.id&&item.status==='approved')||!this.devices.some(item=>item.id===id&&this.bound(session,item)&&
-          (device.networkGeneration===null||(item.address===device.address&&item.network===device.network)))) {
+        !this.sessions.some(item=>item.id===session.id&&item.status==='approved')||!this.devices.some(item=>matchesEndpoint(session,item))) {
         throw new Error('会话批准已失效，请重新申请连接。');
       }
       child=processOptions?this.options.launch(executable,args,processOptions):this.options.launch(executable,args);
@@ -312,7 +311,7 @@ export class Controller {
     return this.snapshot();
   }
   async pair(id:string):Promise<LocalState>{return this.launch(id,'pair');}
-  async stream(id:string):Promise<LocalState>{return this.launch(id,'stream');}
+  async stream(id:string,mobile?:{sessionId:string;profile:StreamProfile}):Promise<LocalState>{return this.launch(id,'stream',mobile);}
   private terminate():void {
     const child=this.child;this.child=null;this.operation=null;this.activeSessionId=null;
     child?.terminate();
@@ -339,13 +338,12 @@ export class Controller {
     if(active)try {await this.endSession(active);} catch {this.lastError='本机串流已结束，服务器会话状态尚未同步。';}
     return this.snapshot();
   }
-  async sendClipboard(sessionId:string,text:string):Promise<LocalState> {
+  async sendClipboard(sessionId:string,readText:()=>Promise<string>):Promise<LocalState> {
     await this.refresh();
-    const session=this.sessions.find(item=>item.id===sessionId);
-    if(!this.connected||!this.saved.user||!session||session.status!=='approved')throw new Error('请先登录并等待会话批准。');
-    if(!this.devices.some(device=>this.bound(session,device)))throw new Error('被控设备离线或会话地址已失效');
+    const session=this.exchangeSession(sessionId);
     const host=session.deviceId===this.saved.deviceId;
-    if(!host&&session.requesterId!==this.saved.user.id)throw new Error('仅允许本机会话参与方交换剪贴板文本。');
+    const text=await readText();
+    if(!text||text.includes('\0')||Buffer.byteLength(text,'utf8')>16*1024)throw new Error('剪贴板需为非空文本，不能包含 NUL，且不能超过 16 KiB UTF-8。');
     await this.api(`/sessions/${encodeURIComponent(sessionId)}/clipboard`,'POST',{text},host);
     return this.refresh();
   }
@@ -366,17 +364,17 @@ export class Controller {
     this.clipboard=this.clipboard.filter(item=>item.id!==id);
     return this.refresh();
   }
-  private fileSession(id:string):Session {
+  private exchangeSession(id:string):Session {
     const session=this.sessions.find(item=>item.id===id&&item.status==='approved');
     if(!this.connected||!this.saved.user||!session)throw new Error('请先登录并等待会话批准。');
-    if(!this.devices.some(device=>this.bound(session,device)))throw new Error('被控设备离线或会话地址已失效');
-    if(session.deviceId!==this.saved.deviceId&&session.requesterId!==this.saved.user.id)throw new Error('仅允许本机会话参与方传输文件。');
+    if(!this.devices.some(device=>matchesEndpoint(session,device)))throw new Error('被控设备离线或会话地址已失效');
+    if(session.deviceId!==this.saved.deviceId&&session.requesterId!==this.saved.user.id)throw new Error('仅允许本机会话参与方发送。');
     return session;
   }
   private fileEntry(id:string,direction?:FileTransfer['direction']):FileTransfer {
     const entry=this.files.find(item=>item.id===id&&(!direction||item.direction===direction));
     if(!entry)throw new Error('文件任务已失效或不属于本机。');
-    this.fileSession(entry.sessionId);
+    this.exchangeSession(entry.sessionId);
     return entry;
   }
   private fileApi<T>(transfer:FileTransfer,action:string):Promise<T> {
@@ -399,11 +397,11 @@ export class Controller {
   }
   async sendFile(sessionId:string,source:string):Promise<LocalState> {
     await this.refresh();
-    const session=this.fileSession(sessionId);
+    const session=this.exchangeSession(sessionId);
     return this.beginFile({id:randomUUID(),sessionId,name:basename(source),direction:'send',phase:'preparing'},async job=>{
       const prepared=await this.options.files!.prepare(source,job.abort.signal);
       try {
-        await this.refresh();this.fileSession(sessionId);job.abort.signal.throwIfAborted();
+        await this.refresh();this.exchangeSession(sessionId);job.abort.signal.throwIfAborted();
         const result=await this.api<{transfer:FileTransfer}>(`/sessions/${encodeURIComponent(sessionId)}/files`,'POST',
           {name:prepared.name,size:prepared.size,sha256:prepared.sha256},session.deviceId===this.saved.deviceId);
         job.transfer=result.transfer;job.view.id=result.transfer.id;job.view.name=prepared.name;

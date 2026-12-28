@@ -120,6 +120,27 @@ try {
   const sessions=await fetch(`${serverUrl}/v1/sessions`,{headers:{Authorization:`Bearer ${guest.token}`}}).then(r=>r.json()) as any;
   assert.equal(sessions.sessions.find((s:any)=>s.id===session.id)?.status,'approved');
   checks.push('real share claim, incoming heartbeat, UI approval reflected by server');
+  const other=await request('/auth/register','POST',{username:'smoke-other',password,inviteCode});
+  const secondShare=await page.evaluate(id=>window.openRemote.share(id),state.deviceId);
+  await request('/devices/claim','POST',{code:secondShare.code},other.token);
+  const {session:second}=await request('/sessions','POST',{deviceId:state.deviceId},other.token);
+  await page.getByRole('button',{name:'批准',exact:true}).click({timeout:20_000});
+  const inbound=page.getByRole('region',{name:'本机已批准的会话'});
+  const clipboardRecipient=page.getByLabel('剪贴板接收方',{exact:true});
+  const fileRecipient=page.getByLabel('文件接收方',{exact:true});
+  const send=page.getByRole('button',{name:'发送当前文本',exact:true});
+  const sendFile=page.getByRole('button',{name:'选择并发送文件',exact:true});
+  await clipboardRecipient.selectOption(second.id);
+  await fileRecipient.selectOption(session.id);
+  await expect(clipboardRecipient).toHaveValue(second.id);
+  await fileRecipient.selectOption(second.id);
+  await inbound.getByRole('button',{name:'结束会话 · smoke-other',exact:true}).click();
+  await expect(inbound.getByRole('button')).toHaveCount(1);
+  await expect(clipboardRecipient).toHaveValue('');
+  await expect(fileRecipient).toHaveValue('');
+  await expect(send).toBeDisabled();
+  await expect(sendFile).toBeDisabled();
+  checks.push('ending a selected session clears both recipients without redirecting either send to the remaining guest');
   const sentText='Open Remote host clipboard · 中文\nsecond line';
   const receivedText='Open Remote guest clipboard · 接收';
   await application.evaluate(async({clipboard,ClipboardItem,dialog},ownedTexts)=>{
@@ -130,7 +151,7 @@ try {
     (globalThis as any).__clipboardSmoke=saved;
     dialog.showMessageBox=(async(...args:any[])=>{
       const options=args.at(-1);
-      saved.prompts.push({title:options.title,defaultId:options.defaultId,cancelId:options.cancelId});
+      saved.prompts.push({title:options.title,message:options.message,defaultId:options.defaultId,cancelId:options.cancelId});
       const response=saved.responses.shift();
       if(response===undefined)throw new Error('Unexpected native confirmation');
       if(saved.hold){saved.waiting!.resolve();await saved.hold.promise;saved.hold=null;}
@@ -141,8 +162,8 @@ try {
     if(actual!==ownedTexts[0])throw new Error(`Smoke clipboard mismatch: ${JSON.stringify({empty:actual==='',lfEquivalent:actual.replace(/\r\n/g,'\n')===ownedTexts[0]})}`);
   },[sentText,receivedText]);
   try {
-    const send=page.getByRole('button',{name:'发送当前文本',exact:true});
-    await page.getByLabel('剪贴板接收方',{exact:true}).selectOption(session.id);
+    await clipboardRecipient.selectOption(session.id);
+    await expect(sendFile).toBeDisabled();
     await send.evaluate(button=>button.addEventListener('click',()=>{
       void navigator.clipboard.readText().then(()=>{(window as any).__clipboardReadAllowed=true;},()=>{(window as any).__clipboardReadAllowed=false;});
     },{once:true}));
@@ -187,6 +208,7 @@ try {
     assert.equal(await application.evaluate(({safeStorage},{bytes,values})=>values.some(value=>safeStorage.decryptString(Buffer.from(bytes)).includes(value)),{bytes:Array.from(encryptedClipboard),values:[sentText,receivedText]}),false);
     const confirmations=await application.evaluate(()=>{const saved=(globalThis as any).__clipboardSmoke;return {prompts:saved.prompts,remaining:saved.responses.length};});
     assert.equal(confirmations.prompts.length,4);
+    assert.ok(confirmations.prompts.slice(0,2).every((prompt:any)=>prompt.message.includes('「smoke-guest」')));
     assert.equal(confirmations.remaining,0);
     assert.ok(confirmations.prompts.every((prompt:any)=>prompt.defaultId===0&&prompt.cancelId===0));
     checks.push('clipboard IPC exposes IDs/metadata only; browser clipboard read denied; sender cannot take; dismiss consumes; plaintext absent from renderer and persisted state');
@@ -216,9 +238,10 @@ try {
   await writeFile(sendPath,sendBody);await writeFile(receivePath,receiveBody);
   const fileEngine=new FileEngine(fileEnginePath);
   await application.evaluate(({dialog})=>{
-    const saved={open:dialog.showOpenDialog,message:dialog.showMessageBox,paths:[] as (string|null)[],responses:[] as number[]};
+    const saved={open:dialog.showOpenDialog,message:dialog.showMessageBox,paths:[] as (string|null)[],responses:[] as number[],titles:[] as string[]};
     (globalThis as any).__fileSmoke=saved;
-    dialog.showOpenDialog=(async()=>{
+    dialog.showOpenDialog=(async(...args:any[])=>{
+      saved.titles.push(args.at(-1).title);
       const path=saved.paths.shift();if(path===undefined)throw new Error('Unexpected file picker');
       return {canceled:path===null,filePaths:path===null?[]:[path]};
     }) as typeof dialog.showOpenDialog;
@@ -228,7 +251,7 @@ try {
     }) as typeof dialog.showMessageBox;
   });
   try {
-    const sendFile=page.getByRole('button',{name:'选择并发送文件',exact:true});
+    await fileRecipient.selectOption(session.id);
     await application.evaluate(()=>{(globalThis as any).__fileSmoke.paths.push(null);});
     await sendFile.click();await page.waitForFunction(()=>!document.querySelector('.operation-note'));
     assert.deepEqual((await request('/files','GET',undefined,guest.token)).transfers,[]);
@@ -240,6 +263,8 @@ try {
       if(!outgoing)await delay(100);
     }
     assert.ok(outgoing,'Native send did not create an offer');
+    assert.equal(outgoing.sessionId,session.id);
+    assert.deepEqual(await application.evaluate(()=>(globalThis as any).__fileSmoke.titles),Array(2).fill('选择发送给「smoke-guest」的文件'));
     const receiveCredentials=await request(`/files/${outgoing.id}/accept`,'POST',{},guest.token);
     await fileEngine.receive(fileTarget,outgoing,receiveCredentials,new AbortController().signal,async()=>{});
     await request(`/files/${outgoing.id}/finish`,'POST',{},guest.token);
@@ -284,10 +309,6 @@ try {
       dialog.showOpenDialog=saved.open;dialog.showMessageBox=saved.message;delete (globalThis as any).__fileSmoke;
     });
   }
-  const inbound=page.getByRole('region',{name:'本机已批准的会话'});
-  await inbound.getByRole('button',{name:'结束会话 · smoke-guest',exact:true}).click();
-  await expect(inbound).toHaveCount(0);
-  assert.equal(await page.evaluate(async id=>(await window.openRemote.state()).sessions.find(s=>s.id===id)?.status,session.id),'ended');
   await expect(page.getByRole('button',{name:'分享设备',exact:true})).toBeEnabled();
   const encrypted=await readFile(join(userData,'state.bin'));
   assert.equal(encrypted.includes(Buffer.from(password)),false);
@@ -306,7 +327,15 @@ try {
   const remoteShare=await request(`/devices/${remote.id}/share`,'POST',{},guest.token);
   await page.getByLabel('设备分享码',{exact:true}).fill(remoteShare.code);
   await page.getByRole('button',{name:'添加设备',exact:true}).click();
-  const remoteCard=page.locator('.device-card').filter({has:page.getByRole('heading',{name:'Smoke Stream Target',exact:true})});
+  const remoteCard=page.locator('.device-card').filter({has:page.getByRole('heading',{name:/^Smoke Stream Target/})});
+  const devices=page.getByRole('navigation',{name:'主导航'});
+  await expect(devices.getByRole('button',{name:/Smoke Stream Target/,pressed:true})).toBeVisible();
+  await devices.getByRole('button',{name:/Smoke Host/}).click();
+  await expect(page.getByRole('heading',{name:'Smoke Host',exact:true})).toBeVisible();
+  await expect(remoteCard).toHaveCount(0);
+  await devices.getByRole('button',{name:/Smoke Stream Target/}).click();
+  await expect(remoteCard).toBeVisible();
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   await remoteCard.getByRole('button',{name:'申请连接',exact:true}).click();
   await remoteCard.getByRole('button',{name:'取消申请',exact:true}).click();
   await expect(remoteCard.getByText('连接已结束',{exact:true})).toBeVisible();
@@ -314,12 +343,17 @@ try {
   await expect(remoteCard.getByRole('button',{name:'取消申请',exact:true})).toBeEnabled();
   const {requests}=await request(`/devices/${remote.id}/heartbeat`,'POST',{},deviceToken);
   assert.equal(requests.length,1);
+  await request(`/devices/${remote.id}`,'PATCH',{name:'Smoke Stream Target renamed'},guest.token);
   await request(`/sessions/${requests[0].id}/decision`,'POST',{approve:true},deviceToken);
   // An inert executable and a test-only list IPC keep this UI check off the actual media/network path.
   await application.evaluate(({dialog,ipcMain},{path,deviceId})=>{
-    const saved={open:dialog.showOpenDialog,deviceId,apps:['Desktop','Virtual Display',' 游戏, "测试" '],fail:false};
+    const saved={open:dialog.showOpenDialog,deviceId,apps:['Desktop','Virtual Display',' 游戏, "测试" '],fail:false,fileTitle:''};
     (globalThis as any).__appSmoke=saved;
-    dialog.showOpenDialog=async()=>({canceled:false,filePaths:[path]});
+    dialog.showOpenDialog=async(...args:any[])=>{
+      if(args.at(-1).title==='选择已安装组件')return {canceled:false,filePaths:[path]};
+      saved.fileTitle=args.at(-1).title;
+      return {canceled:true,filePaths:[]};
+    };
     ipcMain.removeHandler('open-remote:listApps');
     ipcMain.handle('open-remote:listApps',(_event,id)=>{
       if(id!==saved.deviceId)throw new Error('Unexpected list target');
@@ -330,6 +364,26 @@ try {
   try {
     await page.evaluate(()=>window.openRemote.chooseComponent('moonlight'));
     const list=remoteCard.getByRole('button',{name:'读取主机应用列表',exact:true});
+    await list.waitFor({timeout:20_000});
+    for(const recipient of [clipboardRecipient,fileRecipient]) {
+      await expect(recipient).toHaveValue('');
+      await expect(recipient.locator('option:not([value=""])')).toHaveText(['Smoke Stream Target renamed']);
+      await recipient.selectOption(requests[0].id);
+    }
+    await sendFile.click();
+    await expect.poll(()=>application!.evaluate(()=>(globalThis as any).__appSmoke.fileTitle)).toBe('选择发送给「Smoke Stream Target renamed」的文件');
+    await devices.getByRole('button',{name:/Smoke Host/}).click();
+    for(const recipient of [clipboardRecipient,fileRecipient]) {
+      await expect(recipient).toHaveValue('');
+      await expect(recipient.locator('option:not([value=""])')).toHaveText(['smoke-guest']);
+    }
+    await inbound.getByRole('button',{name:'结束会话 · smoke-guest',exact:true}).click();
+    await expect(inbound).toHaveCount(0);
+    assert.equal(await page.evaluate(async id=>(await window.openRemote.state()).sessions.find(s=>s.id===id)?.status,session.id),'ended');
+    await devices.getByRole('button',{name:/Smoke Stream Target/}).click();
+    await expect(send).toBeDisabled();
+    await expect(sendFile).toBeDisabled();
+    checks.push('device changes scope and reset both send controls even when switching back to an approved session');
     const virtualNote='本次列表包含 Virtual Display。选择该应用、保存后可开始虚拟显示串流；虚拟显示不保证物理屏熄灭。';
     const absentNote='本次列表未包含 Virtual Display。需要虚拟显示时，请在被控端检查 Apollo 与现有驱动后重新读取。';
     await list.click();
@@ -373,6 +427,7 @@ try {
     await request(`/devices/${remote.id}`,'DELETE',{},guest.token);
   }
   await expect(remoteCard).toHaveCount(0,{timeout:15_000});
+  await expect(devices.getByRole('button',{name:/Smoke Host/,pressed:true})).toBeVisible();
   await page.screenshot({path:join(output,'devices.png'),fullPage:true});
   await page.getByRole('button',{name:'设置',exact:true}).click();
   await page.screenshot({path:join(output,'settings.png'),fullPage:true});

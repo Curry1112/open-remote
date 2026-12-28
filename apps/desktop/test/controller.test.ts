@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createApp} from '../../server/src/index.ts';
 import {defaultConfig} from '@open-remote/core';
+import {createManagementClient,ManagementError} from '@open-remote/core/management';
 import type {StoredState} from '../../../packages/core/src/secure-store.ts';
 import {Controller} from '../src/controller.ts';
 
@@ -226,12 +227,12 @@ async function mediaFixture(t:TestContext) {
   const make=async(username:string)=>{
     const storage={value:{config:{...defaultConfig(),serverUrl,deviceName:username,address:`${username}.example.test`,network:'manual'},
       user:null,token:null,deviceId:null,deviceToken:null,deviceOwnerId:null} as StoredState,beforeSave:async()=>{}};
-    const processes:{exit:((code:number|null)=>void);terminated:boolean}[]=[];
+    const processes:{exit:((code:number|null)=>void);terminated:boolean;args:string[]}[]=[];
     const open=async()=>{
       const controller=new Controller({store:{load:async()=>structuredClone(storage.value),save:async value=>{const copy=structuredClone(value);await storage.beforeSave();storage.value=copy;}},
         inspect:async()=>({components:[{id:'moonlight',name:'Moonlight',installed:true,path:'Moonlight.exe'}],peers:[],warnings:[]}),
-        execute:async()=> 'Desktop\n',launch:()=>{
-          const process={exit:(_code:number|null)=>{},terminated:false};processes.push(process);
+        execute:async()=> 'Desktop\n',launch:(_file,args)=>{
+          const process={exit:(_code:number|null)=>{},terminated:false,args};processes.push(process);
           return {terminate:()=>{process.terminated=true;},onExit:callback=>{process.exit=callback;}};
         }});
       controllers.push(controller);await controller.initialize();return controller;
@@ -254,7 +255,7 @@ async function mediaFixture(t:TestContext) {
 test('host ends one approved session and the requester can cancel a new request without losing access',async t=>{
   const {host,client,processes,deviceId,sessionId}=await mediaFixture(t);
   await client.stream(deviceId);
-  await client.sendClipboard(sessionId,'test message');
+  await client.sendClipboard(sessionId,async()=>'test message');
   assert.equal((await host.refresh()).clipboard.length,1);
   const ended=await host.end(sessionId);
   assert.equal(ended.sessions.find(s=>s.id===sessionId)?.status,'ended');
@@ -443,4 +444,47 @@ test('logged-out enrolled devices reject metadata changes without saving but all
       {name:state.config.deviceName,address:state.config.address,network:state.config.network});
     assert.equal(state.config.profile.bitrate,35);
   } finally {await server.close();}
+});
+
+test('only the requester can send a session profile, and Windows launches exactly the confirmed settings',async t=>{
+  const {client,host,storage,deviceId,serverUrl,processes,sessionId}=await mediaFixture(t);
+  const phone=createManagementClient({serverUrl,allowLocalHttp:true,token:storage.value.token!});
+  const defaults=client.snapshot().config.profile;
+  let id=sessionId;
+  for(const [index,profile] of [
+    {app:' Desktop ',resolution:'1280x720',fps:30,bitrate:8,codec:'h264',fullscreen:false},
+    {app:'游戏',resolution:'2560x1440',fps:120,bitrate:45,codec:'hevc',fullscreen:true},
+  ].entries()) {
+    const preset=profile as typeof defaults;
+    const updated=await phone.sendProfile(id,preset);
+    assert.deepEqual(updated.streamProfile,preset);
+    assert.equal((await host.refresh()).sessions.find(s=>s.id===id)?.streamProfile,undefined);
+    assert.deepEqual((await client.refresh()).sessions.find(s=>s.id===id)?.streamProfile,preset);
+    await assert.rejects(client.stream(deviceId,{sessionId:id,profile:defaults}),/重新确认/);
+    await assert.rejects(client.stream(deviceId,{sessionId:'stale',profile:preset}),/重新确认/);
+    assert.equal(processes.length,index);
+    await client.stream(deviceId,{sessionId:id,profile:preset});
+    assert.deepEqual(processes[index].args,['stream',updated.address,preset.app,'--resolution',preset.resolution,'--fps',String(preset.fps),
+      '--bitrate',index?'45000':'8000','--video-codec',index?'HEVC':'H.264','--video-decoder','hardware',
+      '--display-mode',index?'fullscreen':'windowed','--audio-config','stereo']);
+    assert.deepEqual(client.snapshot().config.profile,defaults);
+    await client.stop();
+    await assert.rejects(phone.sendProfile(id,preset),(e:unknown)=>e instanceof ManagementError&&e.status===409);
+    assert.equal((await phone.sessions()).find(s=>s.id===id)?.streamProfile,undefined);
+    if(!index) {
+      id=(await phone.request(deviceId)).id;
+      await assert.rejects(phone.sendProfile(id,preset),(e:unknown)=>e instanceof ManagementError&&e.status===409);
+      await host.refresh(true);await host.decide(id,true);
+    }
+  }
+});
+
+test('an external host address change stops the live player and requires another approval',async t=>{
+  const {client,host,processes,deviceId}=await mediaFixture(t);
+  await client.stream(deviceId);
+  await host.saveConfig({...host.snapshot().config,address:'new.example.test'});
+  assert.equal((await client.refresh()).operation,null);
+  assert.equal(processes[0].terminated,true);
+  await assert.rejects(client.stream(deviceId),/批准/);
+  assert.equal((await client.request(deviceId)).sessions[0].address,'new.example.test');
 });

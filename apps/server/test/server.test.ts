@@ -10,7 +10,7 @@ const password = 'a-long-test-password-73!';
 const inviteCode = 'test-registration-invite';
 const headers = (token: string) => ({ authorization: `Bearer ${token}` });
 
-async function fixture(t: TestContext, options: { trustProxy?: string | string[] } = {}) {
+async function fixture(t: TestContext, options: Pick<Parameters<typeof createApp>[0], 'trustProxy' | 'fileRelay'> = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'open-remote-server-'));
   const databasePath = join(dir, 'test.sqlite');
   let clock = Date.parse('2026-12-06T12:00:00Z');
@@ -183,6 +183,45 @@ test('one requester cannot create duplicate active requests for a device', async
   assert.equal(events.filter((e: { action: string }) => e.action === 'session.requested').length, 1);
   await f.app.inject({ method: 'POST', url: `/v1/sessions/${session.id}/end`, headers: headers(guest.token) });
   assert.equal((await repeat()).statusCode, 201);
+});
+
+test('startup ends only legacy sessions with stale endpoints and audits them once', async t => {
+  const f = await fixture(t, { fileRelay: { address: '203.0.113.10:9009', password: 'test-relay' } });
+  const owner = await f.register('owner'), guest = await f.register('guest'), other = await f.register('other');
+  const host = await f.device(owner.token);
+  const deviceId = host.device.id;
+  await f.beat(host);
+  for (const user of [guest, other]) await f.grant(owner.token, user.token, deviceId);
+  const stale = await f.request(guest.token, deviceId);
+  const pending = await f.request(other.token, deviceId);
+  const current = await f.request(owner.token, deviceId);
+  for (const session of [stale, current]) {
+    const result = await f.app.inject({ method: 'POST', url: `/v1/sessions/${session.id}/decision`, headers: headers(host.deviceToken), payload: { approve: true } });
+    assert.equal(result.statusCode, 200);
+  }
+
+  // Older servers kept active snapshots across device address and network changes.
+  const db = new DatabaseSync(f.databasePath);
+  try {
+    db.prepare("UPDATE sessions SET address = 'old.example.test' WHERE id = ?").run(stale.id);
+    db.prepare("UPDATE sessions SET network = 'manual' WHERE id = ?").run(pending.id);
+  } finally { db.close(); }
+  await f.reopen();
+  const post = (path: string, payload: object) => f.app.inject({ method: 'POST', url: `/v1/sessions/${stale.id}/${path}`, headers: headers(guest.token), payload });
+  const clipboard = await post('clipboard', { text: 'blocked' });
+  const file = await post('files', { name: 'file.bin', size: 1, sha256: 'a'.repeat(64) });
+  assert.deepEqual([clipboard.statusCode, file.statusCode], [409, 409]);
+  const sessions = (await f.app.inject({ url: '/v1/sessions', headers: headers(owner.token) })).json().sessions;
+  assert.deepEqual(sessions, [
+    { ...current, status: 'approved' },
+    { ...pending, network: 'manual', status: 'ended' },
+    { ...stale, address: 'old.example.test', status: 'ended' },
+  ]);
+  assert.equal((await f.request(guest.token, deviceId)).status, 'pending');
+  await f.reopen();
+  const events = (await f.app.inject({ url: '/v1/audit', headers: headers(owner.token) })).json().events;
+  const ended = events.filter((e: { action: string }) => e.action === 'session.ended');
+  assert.deepEqual(ended.map((e: { sessionId: string }) => e.sessionId).sort(), [stale.id, pending.id].sort());
 });
 
 test('session creation is limited to thirty requests per account per minute', async t => {

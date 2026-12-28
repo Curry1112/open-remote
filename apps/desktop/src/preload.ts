@@ -9,7 +9,7 @@ const api:DesktopApi={
   revoke:id=>invoke('revoke',id),remove:id=>invoke('remove',id),request:id=>invoke('request',id),
   decide:(id,approve)=>invoke('decide',id,approve),end:id=>invoke('end',id),
   pair:id=>invoke('pair',id),listApps:id=>invoke('listApps',id),
-  stream:id=>invoke('stream',id),stop:()=>invoke('stop'),diagnose:()=>invoke('diagnose'),
+  stream:(id,mobile)=>invoke('stream',id,mobile),stop:()=>invoke('stop'),diagnose:()=>invoke('diagnose'),
   sendClipboard:id=>invoke('sendClipboard',id),receiveClipboard:id=>invoke('receiveClipboard',id),dismissClipboard:id=>invoke('dismissClipboard',id),
   sendFile:id=>invoke('sendFile',id),receiveFile:id=>invoke('receiveFile',id),declineFile:id=>invoke('declineFile',id),cancelFile:id=>invoke('cancelFile',id),
   chooseComponent:id=>invoke('chooseComponent',id),openHostSettings:()=>invoke('openHostSettings'),

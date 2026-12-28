@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createCredentialStore, type SecureStorage } from '../src/credentials.ts';
+import { createCredentialStore, createStreamProfileStore, type SecureStorage } from '../src/credentials.ts';
 
 const credentials = { serverUrl: 'https://service.example', token: 'server-issued-token' };
 
@@ -106,4 +106,17 @@ test('the API token alphabet and 512-character boundary remain valid', async () 
   const { native } = storage(); const store = createCredentialStore(native);
   const record = { ...credentials, token: 'A'.repeat(507) + '0._~-' };
   assert.equal(record.token.length, 512); await store.write(record); assert.deepEqual(await store.read(), record);
+});
+
+test('stream preferences are validated and kept in a separate secure record', async () => {
+  const { native, calls } = storage();
+  const store = createStreamProfileStore(native);
+  const profile = { app: '  Desktop  ', resolution: '2560x1440' as const, fps: 120 as const, bitrate: 35, codec: 'hevc' as const, fullscreen: false };
+  await store.write(profile);
+  assert.deepEqual(await store.read(), profile);
+  assert.equal(calls.filter(([operation, key]) => operation === 'write' && key === 'open-remote.credentials.v1').length, 0);
+  await assert.rejects(store.write({ ...profile, bitrate: 0 }), /码率/);
+  await assert.rejects(store.write({ ...profile, app: '--quit' }), /应用/);
+  await store.clear();
+  assert.equal(await store.read(), null);
 });

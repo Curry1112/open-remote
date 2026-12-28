@@ -7,7 +7,7 @@ export interface Device {
 }
 export interface Session {
   id: string; deviceId: string; deviceName: string; address: string; network: Network;
-  requesterId: string; requesterName: string;
+  requesterId: string; requesterName: string; streamProfile?: StreamProfile;
   status: 'pending' | 'approved' | 'rejected' | 'ended';
   createdAt: string; updatedAt: string;
 }
@@ -80,7 +80,7 @@ export interface DesktopApi {
   end(sessionId: string): Promise<LocalState>;
   pair(deviceId: string): Promise<LocalState>;
   listApps(deviceId: string): Promise<string[]>;
-  stream(deviceId: string): Promise<LocalState>;
+  stream(deviceId: string, mobile?: { sessionId: string; profile: StreamProfile }): Promise<LocalState>;
   stop(): Promise<LocalState>;
   sendClipboard(sessionId: string): Promise<LocalState>;
   receiveClipboard(messageId: string): Promise<LocalState>;
