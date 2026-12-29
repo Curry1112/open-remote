@@ -8,7 +8,8 @@ import {bundledHostRoot} from '../apps/desktop/src/host-engine.ts';
 
 const desktop=resolve('apps/desktop');
 const work=await mkdtemp(join(tmpdir(),'Open Remote host '));
-const profile=join(work,'profile'),missing=join(work,'without-engines');
+// Exercise the tilde in Windows short paths even when the volume has 8.3 names disabled.
+const profile=join(work,'profile'),missing=join(work,'without-engines~1');
 const env=Object.fromEntries(Object.entries(process.env).filter((pair):pair is [string,string]=>
   pair[1]!==undefined&&!/^(path|programfiles|programw6432|electron_run_as_node|open_remote_dev_url|open_remote_data_dir)$/i.test(pair[0])));
 

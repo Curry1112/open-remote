@@ -1,12 +1,14 @@
 # 验证记录与验收边界
 
-原始核对日期为 **2026-12-09**，单会话与安装验收更新于 **2026-12-28**。本页时间均为北京时间（Asia/Shanghai）。本页区分既有串流环境的历史证据、Open Remote 的代码与构建验证，以及仍需真实设备完成的产品验收。历史环境曾经可用，不等于新产品已经完成双端或异地验收。
+原始核对日期为 **2026-12-09**，桌面诊断验收更新于 **2026-12-29**。本页时间均为北京时间（Asia/Shanghai）。本页区分既有串流环境的历史证据、Open Remote 的代码与构建验证，以及仍需真实设备完成的产品验收。历史环境曾经可用，不等于新产品已经完成双端或异地验收。
 
 ## 证据来源与保护范围
 
 | 编号 | 只读来源 | 采用范围 |
 | --- | --- | --- |
-| P28 | [桌面和服务 CI](https://github.com/Curry1112/open-remote/actions/runs/52272639967) 与 [移动构建](https://github.com/Curry1112/open-remote/actions/runs/52272640033) | 分支 `f15fb30` 与 CI 合并提交 `4a89667` 的 Git 树相同。服务检查、镜像、Android 和 iOS 模拟器构建通过。Windows 的 `smoke:desktop` 在确认撤销后等待已消失的分享码面板超时，后续安装检查未运行。修正脚本后，本地 Electron、回环服务与内存剪贴板完成 20 项检查，包括确认撤销后旧码返回 404、另一账号仍获批准。真实系统剪贴板和安装流程等候新一轮 Windows CI。 |
+| P30 | 本地 Windows，`npm run build` 后执行 `node --import tsx scripts/smoke-host.ts` | 将缺失资源的应用复制到 `without-engines~1`，原版仅 `missing` 报 `IPC origin denied`。同一个文件的 URL 在 `loadFile` 中保留 `~`，在 `pathToFileURL` 中写成 `%7E`。加载、导航和 IPC 校验共用一个文件 URL 后，`clean`、`reopened`、`missing` 全部通过。未执行 Apollo 安装或卸载。 |
+| P29 | [桌面和服务 CI](https://github.com/Curry1112/open-remote/actions/runs/52290752216)、[移动构建](https://github.com/Curry1112/open-remote/actions/runs/52290752079)和[单节点网络](https://github.com/Curry1112/open-remote/actions/runs/52290752105) | 分支 `380564a` 与 CI 合并提交 `93364a9` 的 Git 树相同。Windows 桌面 20 项通过，含真实剪贴板和撤销共享。主机诊断前两项通过，`missing` 读取状态时被 IPC 拒绝，后续文件、打包和安装步骤跳过。服务检查、镜像、Android 和单节点网络通过。iOS 未分配到 macOS 运行机，未开始编译。 |
+| P28 | [桌面和服务 CI](https://github.com/Curry1112/open-remote/actions/runs/52272639967) 与 [移动构建](https://github.com/Curry1112/open-remote/actions/runs/52272640033) | 分支 `f15fb30` 与 CI 合并提交 `4a89667` 的 Git 树相同。服务检查、镜像、Android 和 iOS 模拟器构建通过。Windows 的 `smoke:desktop` 在确认撤销后等待已消失的分享码面板超时，后续安装检查未运行。修正脚本后，本地 Electron、回环服务与内存剪贴板完成 20 项检查，包括确认撤销后旧码返回 404、另一账号仍获批准。 |
 | P27 | [Windows 网络单节点验收](https://github.com/Curry1112/open-remote/actions/runs/52272640117) | 同一 Git 树通过真实 TUN 及进程生命周期检查。`TestJoinNative` 5 项、`TestHelperFixture` 31 项、`TestSetupFixture` 31 项子例通过，无跳过。清理后复核并上传 `open-remote-network-windows-x64`。日志中的 `network-setup.exe` SHA-256 为 `f1b4b1939696d863b206345d53a8380e887fd48e95de0c833a956c1efcceed1f`。 |
 | P26 | [PR #2 Windows 安装验收](https://github.com/Curry1112/open-remote/actions/runs/52136104497/job/161214851673) | 分支提交 `1f03c7b` 与 CI 合并提交 `c0a6dc9` 的 Git 树相同。开发态桌面 **17 项**、文件 **5 组**、安装态桌面 **18 项**、安装生命周期 **8 项**均通过。两种桌面运行方式均验证申请人取消申请、双方单独结束会话。安装后逐项核对媒体清单与资源。真实 Moonlight 配对、画面、音频、输入与主机结束授权后的控制端退出仍待[双端验收](streaming-acceptance.md)。 |
 | H1 | 2026-12-02 至 2026-12-03 的既有配置会话记录 | 已返回的本机诊断、Apollo 日志与网络命令结果。会话中的建议、预期效果和“已全部调通”等总结不单独作为证据。 |

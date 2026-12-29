@@ -32,13 +32,13 @@ let refreshTask:Promise<void>|null=null;
 let busy:Promise<unknown>=Promise.resolve();
 const notified=new Set<string>();
 const devUrl=!app.isPackaged&&process.env.OPEN_REMOTE_DEV_URL==='http://127.0.0.1:5173'?process.env.OPEN_REMOTE_DEV_URL:null;
-const page=join(__dirname,'renderer','index.html');
+const pageUrl=pathToFileURL(join(__dirname,'renderer','index.html')).href;
 
 function show(){window?.show();window?.focus();}
 function trusted(event:IpcMainInvokeEvent) {
   if(!window||event.sender!==window.webContents||event.senderFrame!==window.webContents.mainFrame)throw new Error('IPC source denied');
   const current=new URL(event.senderFrame.url);
-  if(devUrl?current.origin!==devUrl:current.href.split('#')[0]!==pathToFileURL(page).href)throw new Error('IPC origin denied');
+  if(devUrl?current.origin!==devUrl:current.href.split('#')[0]!==pageUrl)throw new Error('IPC origin denied');
 }
 function handle(name:string,operation:(...args:any[])=>unknown) {
   ipcMain.handle(`open-remote:${name}`,(event,...args)=>{
@@ -135,7 +135,7 @@ async function start() {
     autoHideMenuBar:true,webPreferences:{preload:join(__dirname,'preload.cjs'),nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true}});
   window.webContents.setWindowOpenHandler(()=>({action:'deny'}));
   window.webContents.on('will-navigate',(event,url)=>{
-    if(devUrl?new URL(url).origin!==devUrl:url.split('#')[0]!==pathToFileURL(page).href)event.preventDefault();
+    if(devUrl?new URL(url).origin!==devUrl:url.split('#')[0]!==pageUrl)event.preventDefault();
   });
   window.webContents.on('will-attach-webview',event=>event.preventDefault());
   window.webContents.session.setPermissionRequestHandler((_contents,_permission,callback)=>callback(false));
@@ -228,7 +228,7 @@ async function start() {
   });
   handle('openHostSettings',()=>shell.openExternal('https://localhost:47990'));
   handle('openProject',()=>shell.openExternal('https://github.com/Curry1112/open-remote'));
-  if(devUrl)await window.loadURL(devUrl);else await window.loadFile(page);
+  await window.loadURL(devUrl??pageUrl);
   timer=setInterval(()=>{
     if(quitting||refreshTask||(pendingOperations>0&&!modalActive))return;
     const task=(async()=>{

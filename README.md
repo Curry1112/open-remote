@@ -2,7 +2,7 @@
 
 基于成熟开源组件的 Windows 远程控制与桌面串流整合项目。提供自己的账户、设备、分享授权、连接审批和桌面入口；控制端随包提供官方 Moonlight 客户端，Windows 桌面安装包也随包提供固定 Apollo 主机安装器，组网复用 EasyTier / Tailscale。
 
-**当前状态（2026-12-28）**　Windows x64 和 Android 单 APK 均有开发预览包。Windows 包含 Moonlight 客户端和 Apollo 安装器。最新一次 Windows CI 在撤销共享后的界面检查超时，修复后仍需重新验证安装流程。Android 和 iOS 模拟器构建、Windows 单节点网络检查已通过，详见[验证记录](docs/validation.md)。真实 UAC、驱动共存、跨版本升级与回退、登录自启、双节点组网、主机撤权后拒绝媒体与输入、连续串流及公网部署仍待验收。
+**当前状态（2026-12-29）**　Windows x64 和 Android 单 APK 均有开发预览包。Windows 包含 Moonlight 客户端和 Apollo 安装器。撤销共享已通过 Windows 桌面烟测，主机诊断已覆盖含 `~` 的应用路径。各提交的安装、移动构建与单节点网络结果见 [PR #2 检查](https://github.com/Curry1112/open-remote/pull/2/checks)和[验证记录](docs/validation.md)。真实 UAC、驱动共存、跨版本升级与回退、登录自启、双节点组网、主机撤权后拒绝媒体与输入、连续串流及公网部署仍待验收。
 
 ## 已实现与边界
 
@@ -83,7 +83,7 @@ node --import tsx scripts/smoke-host.ts
 npm run package:win
 ```
 
-Windows 上的 `scripts/smoke-host.ts` 使用刚构建的 Electron 应用和临时用户目录，检查初次打开、放入主机占位文件后重开、随包资源缺失三种情况下的诊断信息和按钮。该检查不执行 Apollo 安装或卸载。
+Windows 上的 `scripts/smoke-host.ts` 使用刚构建的 Electron 应用和临时用户目录，检查初次打开、放入主机占位文件后重开、随包资源缺失三种情况下的诊断信息和按钮。缺失场景从含 `~1` 的目录启动，验证页面能通过 IPC 读取状态、显示校验失败并禁用安装按钮。该检查不执行 Apollo 安装或卸载。
 
 `smoke:desktop` 在 Windows 上构建并启动真实 Electron，通过隔离的本机数据目录和临时管理服务检查界面、IPC、账户/设备流程、系统加密、剪贴板和文件收发。原生弹窗使用受控返回值，剪贴板和文件内容仍实际读写。测试保存 Electron 可枚举并读取的原始剪贴板格式，结束后条件恢复，如检测到用户新复制的内容则保留该内容；未暴露的系统专有格式无法保证恢复，烟测应在专用测试用户或 CI 中运行。`smoke:files` 另用真实辅助程序和独立本机 relay 验证双向文件、空文件、重名、取消和撤销，结果写入忽略的 `local/`。两项均不启动 Moonlight 或改变已有网络。`build:server` 不需要 Go；完整构建另生成文件辅助程序、依赖许可、Electron 主进程/preload 和界面。Windows 打包输出 `release/Open Remote Setup 0.1.0.exe` 与 `release/win-unpacked/`。当前配置为按用户安装，可选择目录，卸载默认保留应用数据；未配置发布者代码签名或自动更新发布。安装验收范围见下一段，跨版本升级/回退、登录自启、驱动共存及真实串流仍待验证。
 
