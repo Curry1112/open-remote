@@ -337,8 +337,8 @@ func TestSetupFixture(t *testing.T) {
 		{"missing-helper", func(t *testing.T, f *nativeFixture) string {
 			f.removePath(helper)
 			entries, err := os.ReadDir(target)
-			if err != nil || len(entries) != 10 {
-				t.Fatal("removing the owned helper must leave the old ten-file set")
+			if err != nil || len(entries) != len(setupNames)-1 {
+				t.Fatalf("removing the owned helper must leave %d files: got %d, error: %v", len(setupNames)-1, len(entries), err)
 			}
 			return ""
 		}},

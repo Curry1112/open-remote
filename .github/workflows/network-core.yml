@@ -14,6 +14,9 @@ on:
       - 'scripts/test-network-notices.ps1'
       - 'scripts/smoke-network-setup.ps1'
       - 'scripts/smoke-network-helper.ps1'
+      - 'scripts/network-artifact.mjs'
+      - 'scripts/test-network-artifact.mjs'
+      - 'scripts/test-network-artifact-binding.ps1'
   pull_request:
     paths:
       - '.github/workflows/network-core.yml'
@@ -26,6 +29,9 @@ on:
       - 'scripts/test-network-notices.ps1'
       - 'scripts/smoke-network-setup.ps1'
       - 'scripts/smoke-network-helper.ps1'
+      - 'scripts/network-artifact.mjs'
+      - 'scripts/test-network-artifact.mjs'
+      - 'scripts/test-network-artifact-binding.ps1'
   workflow_dispatch:
 
 permissions:
@@ -42,6 +48,13 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24.14.1
+      - name: Verify network artifact snapshots without native code
+        run: node --test scripts/test-network-artifact.mjs
+      - name: Verify staged setup input binding without native code
+        run: ./scripts/test-network-artifact-binding.ps1
       - name: Verify network smoke diagnostics without native code
         run: ./scripts/test-network-core-diagnostics.ps1
       - name: Verify notice source and supplement boundaries without native code
@@ -72,6 +85,17 @@ jobs:
           ref: 12378839e7985283df0e4fb536b7137230356db5
           path: local/upstream-rust-tun
           persist-credentials: false
+      - name: Restore pinned source bytes
+        run: |
+          foreach ($path in @('local/upstream-easytier-v2.6.4', 'local/upstream-rust-tun')) {
+            git -C $path -c core.autocrlf=false -c core.eol=lf reset --hard HEAD
+            if ($LASTEXITCODE -ne 0) { throw "Could not reset pinned source bytes: $path" }
+            $status = @(git -C $path -c core.autocrlf=false status --porcelain --untracked-files=all)
+            if ($LASTEXITCODE -ne 0 -or $status.Count -ne 0) {
+              $status | ForEach-Object { Write-Error $_ }
+              throw "Pinned source checkout is not clean: $path"
+            }
+          }
       - name: Install pinned Rust toolchain
         run: rustup toolchain install 1.95.0 --profile minimal --target x86_64-pc-windows-msvc
       - name: Build controlled core and CLI
@@ -82,7 +106,24 @@ jobs:
         run: ./scripts/smoke-network-payload.ps1
       - name: Build fixed embedded network setup and notices
         run: ./scripts/build-network-setup.ps1
+      - name: Stage current network setup and public source records
+        id: network-artifact
+        run: node scripts/network-artifact.mjs stage
       - name: Verify owned helper bootstrap and medium-user boundary
         run: ./scripts/smoke-network-helper.ps1
+        env:
+          OPEN_REMOTE_NETWORK_SETUP_SHA256: ${{ steps.network-artifact.outputs.setup-sha256 }}
       - name: Verify protected setup, rollback and uninstall
         run: ./scripts/smoke-network-setup.ps1
+        env:
+          OPEN_REMOTE_NETWORK_SETUP_SHA256: ${{ steps.network-artifact.outputs.setup-sha256 }}
+      - name: Verify the exact staged artifact after native acceptance and cleanup
+        run: node scripts/network-artifact.mjs verify
+        env:
+          NETWORK_ARTIFACT_MANIFEST_SHA256: ${{ steps.network-artifact.outputs.manifest-sha256 }}
+      - uses: actions/upload-artifact@v6
+        with:
+          name: open-remote-network-windows-x64
+          path: local/network-artifact/
+          if-no-files-found: error
+          retention-days: 7

@@ -1,7 +1,11 @@
 import test,{type TestContext} from 'node:test';
 import assert from 'node:assert/strict';
+import {mkdtemp,readFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {createApp} from '../../server/src/index.ts';
 import {defaultConfig} from '@open-remote/core';
+import {createManagementClient,ManagementError} from '@open-remote/core/management';
 import type {StoredState} from '../../../packages/core/src/secure-store.ts';
 import {Controller} from '../src/controller.ts';
 
@@ -93,6 +97,44 @@ test('approved app names survive listing, saving, and streaming exactly', async 
   } finally {await server.close();}
 });
 
+test('bundled Moonlight commands share a persistent account-scoped portable profile',async t=>{
+  const server=await createApp({databasePath:':memory:',inviteCode:'test-invite-code'});
+  const serverUrl=await server.listen({host:'127.0.0.1',port:0});
+  const userDataRoot=await mkdtemp(join(tmpdir(),'open-remote-media-controller-'));
+  t.after(()=>rm(userDataRoot,{recursive:true,force:true}));
+  const executions:{file:string;args:string[];cwd?:string}[]=[],launches:{file:string;args:string[];cwd?:string;terminate:()=>void}[]=[];
+  const make=async(name:string,address:string,bundled:boolean)=>{
+    let saved:StoredState={config:{...defaultConfig(),serverUrl,deviceName:name,address,network:'manual'},user:null,token:null,deviceId:null,deviceToken:null,deviceOwnerId:null};
+    const controller=new Controller({store:{load:async()=>structuredClone(saved),save:async(value:StoredState)=>{saved=structuredClone(value);}},
+      userDataRoot:bundled?userDataRoot:undefined,
+      inspect:async()=>({components:[{id:'moonlight',name:'Moonlight',installed:true,path:bundled?'Bundled Moonlight.exe':'External Moonlight.exe',...(bundled?{source:'bundled' as const}:{source:'external' as const})}],peers:[],warnings:[]}),
+      execute:async(file,args,_timeout,options)=>{executions.push({file,args,...(options?.cwd?{cwd:options.cwd}:{})});return 'Desktop\n';},
+      launch:(file,args,options)=>{let terminated=false;const child={file,args,...(options?.cwd?{cwd:options.cwd}:{}),terminate:()=>{terminated=true;}};launches.push(child);return {terminate:child.terminate,onExit:()=>{}};}});
+    await controller.initialize();
+    await controller.authenticate({mode:'register',username:name,password:'test-controller-password-123',inviteCode:'test-invite-code'});
+    return controller;
+  };
+  try {
+    const host=await make('bundle-host','10.42.0.1',false),client=await make('bundle-client','10.42.0.2',true);
+    await host.enroll();
+    const deviceId=host.snapshot().deviceId!;
+    const share=await host.share(deviceId);await client.claim(share.code);await client.request(deviceId);
+    await host.refresh(true);await host.decide(host.snapshot().incoming[0].id,true);await client.refresh(true);
+    assert.deepEqual(await client.listApps(deviceId),['Desktop']);
+    await client.pair(deviceId);await client.stop();
+    await client.request(deviceId);await host.refresh(true);await host.decide(host.snapshot().incoming[0].id,true);await client.refresh(true);
+    await client.stream(deviceId);
+    const profile=executions[0].cwd!;
+    assert.ok(profile.startsWith(join(userDataRoot,'moonlight')));
+    assert.ok(executions.every(call=>call.cwd===profile));
+    assert.ok(launches.every(call=>call.cwd===profile));
+    assert.deepEqual(await readFile(join(profile,'portable.dat')),Buffer.alloc(0));
+    await client.shutdown();
+    assert.equal(launches.filter(call=>call.cwd===profile).length,2);
+    assert.deepEqual(launches.map(call=>call.cwd),[profile,profile]);
+  } finally {await server.close();}
+});
+
 for(const scenario of [
   {name:'stream exit cannot reuse approval while session end is pending',finish:'exit',mode:'wait',reopen:false},
   {name:'stream exit cannot reuse approval after session end fails',finish:'exit',mode:'fail',reopen:false},
@@ -174,8 +216,9 @@ for(const scenario of [
 
 async function mediaFixture(t:TestContext) {
   const server=await createApp({databasePath:':memory:',inviteCode:'media-store-invite'});
-  const service={failSessions:false};
+  const service={failSessions:false,failEnd:false};
   server.addHook('onRequest',async(request,reply)=>{
+    if(service.failEnd&&request.url.endsWith('/end'))return reply.code(503).send({message:'Session end temporarily unavailable'});
     if(service.failSessions&&request.url==='/v1/sessions')return reply.code(503).send({message:'Session sync temporarily unavailable'});
   });
   const serverUrl=await server.listen({host:'127.0.0.1',port:0});
@@ -184,12 +227,12 @@ async function mediaFixture(t:TestContext) {
   const make=async(username:string)=>{
     const storage={value:{config:{...defaultConfig(),serverUrl,deviceName:username,address:`${username}.example.test`,network:'manual'},
       user:null,token:null,deviceId:null,deviceToken:null,deviceOwnerId:null} as StoredState,beforeSave:async()=>{}};
-    const processes:{exit:((code:number|null)=>void);terminated:boolean}[]=[];
+    const processes:{exit:((code:number|null)=>void);terminated:boolean;args:string[]}[]=[];
     const open=async()=>{
       const controller=new Controller({store:{load:async()=>structuredClone(storage.value),save:async value=>{const copy=structuredClone(value);await storage.beforeSave();storage.value=copy;}},
         inspect:async()=>({components:[{id:'moonlight',name:'Moonlight',installed:true,path:'Moonlight.exe'}],peers:[],warnings:[]}),
-        execute:async()=> 'Desktop\n',launch:()=>{
-          const process={exit:(_code:number|null)=>{},terminated:false};processes.push(process);
+        execute:async()=> 'Desktop\n',launch:(_file,args)=>{
+          const process={exit:(_code:number|null)=>{},terminated:false,args};processes.push(process);
           return {terminate:()=>{process.terminated=true;},onExit:callback=>{process.exit=callback;}};
         }});
       controllers.push(controller);await controller.initialize();return controller;
@@ -206,8 +249,118 @@ async function mediaFixture(t:TestContext) {
   await host.controller.refresh(true);
   const sessionId=host.controller.snapshot().incoming[0].id;
   await host.controller.decide(sessionId,true);
-  return {host:host.controller,client:client.controller,storage:client.storage,processes:client.processes,open:client.open,deviceId,sessionId,serverUrl,service};
+  return {host:host.controller,client:client.controller,storage:client.storage,processes:client.processes,open:client.open,deviceId,sessionId,serverUrl,service,make};
 }
+
+test('host ends one approved session and the requester can cancel a new request without losing access',async t=>{
+  const {host,client,processes,deviceId,sessionId}=await mediaFixture(t);
+  await client.stream(deviceId);
+  await client.sendClipboard(sessionId,async()=>'test message');
+  assert.equal((await host.refresh()).clipboard.length,1);
+  const ended=await host.end(sessionId);
+  assert.equal(ended.sessions.find(s=>s.id===sessionId)?.status,'ended');
+  assert.equal(ended.clipboard.length,0);
+  assert.equal((await client.refresh()).operation,null);
+  assert.equal(processes[0].terminated,true);
+  const pending=(await client.request(deviceId)).sessions.find(s=>s.status==='pending')!;
+  assert.notEqual(pending.id,sessionId);
+  await client.end(pending.id);
+  assert.equal((await host.refresh(true)).incoming.length,0);
+  assert.equal(host.snapshot().sessions.find(s=>s.id===pending.id)?.status,'ended');
+  assert.ok((await client.request(deviceId)).sessions.some(s=>s.status==='pending'));
+});
+
+test('ending one of two shared streams preserves the other and requires fresh approval to reconnect',async t=>{
+  const {host,client,processes,deviceId,sessionId,make}=await mediaFixture(t);
+  const other=await make('store-other');
+  await other.controller.claim((await host.share(deviceId)).code);
+  await other.controller.request(deviceId);
+  const otherId=(await host.refresh(true)).incoming[0].id;
+  await host.decide(otherId,true);
+  await client.stream(deviceId);
+  await other.controller.stream(deviceId);
+
+  const ended=await host.end(sessionId);
+  assert.equal(ended.sessions.find(s=>s.id===otherId)?.status,'approved');
+  assert.equal((await client.refresh()).operation,null);
+  assert.equal(processes[0].terminated,true);
+  assert.equal((await other.controller.refresh()).operation?.kind,'stream');
+  assert.equal(other.processes[0].terminated,false);
+
+  await client.request(deviceId);
+  const retryId=(await host.refresh(true)).incoming[0].id;
+  assert.notEqual(retryId,sessionId);
+  await assert.rejects(()=>client.stream(deviceId),/批准/);
+  await host.decide(retryId,true);
+  assert.equal((await client.stream(deviceId)).operation?.kind,'stream');
+});
+
+test('revoking one account clears only its access, media approval and clipboard',async t=>{
+  const {host,client,processes,deviceId,sessionId,make,storage,serverUrl}=await mediaFixture(t);
+  const other=await make('store-other');
+  await other.controller.claim((await host.share(deviceId)).code);
+  await other.controller.request(deviceId);
+  const otherId=(await host.refresh(true)).incoming[0].id;
+  await host.decide(otherId,true);
+  await client.stream(deviceId);await other.controller.stream(deviceId);
+  await client.sendClipboard(sessionId,async()=>'first');
+  await other.controller.sendClipboard(otherId,async()=>'second');
+  const first=client.snapshot().user!,second=other.controller.snapshot().user!;
+  assert.deepEqual(host.snapshot().devices[0].sharedWith,[first,second]);
+  assert.equal(client.snapshot().devices[0].sharedWith,undefined);
+  await assert.rejects(client.revokeUser(deviceId,second.id),/共享账号/);
+  await assert.rejects(host.revokeUser(deviceId,host.snapshot().user!.id),/共享账号/);
+  const pendingCode=await host.share(deviceId);
+  const revoked=await host.revokeUser(deviceId,first.id);
+  assert.deepEqual(revoked.devices[0].sharedWith,[second]);
+  assert.deepEqual(revoked.clipboard.map(message=>message.sessionId),[otherId]);
+  assert.equal(revoked.sessions.find(s=>s.id===sessionId)?.status,'ended');
+  assert.equal((await client.refresh()).devices.length,0);
+  assert.equal(processes[0].terminated,true);
+  assert.equal((await other.controller.refresh()).operation?.kind,'stream');
+  assert.equal(other.processes[0].terminated,false);
+  await assert.rejects(client.request(deviceId),/Device not found/);
+  await assert.rejects(client.claim(pendingCode.code),/invalid or expired/);
+  await assert.rejects(host.revokeUser(deviceId,first.id),/共享账号/);
+  await client.claim((await host.share(deviceId)).code);
+  const oldMedia=await fetch(`${serverUrl}/v1/sessions/${sessionId}/media`,{headers:{Authorization:`Bearer ${storage.value.token}`}});
+  assert.equal(oldMedia.status,409);
+  await client.request(deviceId);
+  const pending=(await host.refresh(true)).incoming[0];
+  await host.revokeUser(deviceId,first.id);
+  await assert.rejects(host.decide(pending.id,true),/no longer pending/);
+  assert.equal((await other.controller.refresh()).operation?.kind,'stream');
+});
+
+test('ending another request leaves the active stream alone and failed ends can be retried',async t=>{
+  const {host,client,processes,deviceId,sessionId,service}=await mediaFixture(t);
+  await client.stream(deviceId);
+  await host.request(deviceId);
+  await client.refresh();
+  const other=host.snapshot().sessions.find(s=>s.status==='pending')!;
+  await assert.rejects(()=>client.end(other.id),/会话/);
+  assert.equal((await host.refresh(true)).incoming[0].id,other.id);
+  service.failEnd=true;
+  await assert.rejects(()=>host.end(sessionId),/unavailable/);
+  assert.equal(host.snapshot().sessions.find(s=>s.id===sessionId)?.status,'approved');
+  service.failEnd=false;
+  await host.end(other.id);
+  assert.equal((await client.refresh()).operation?.kind,'stream');
+  assert.equal(processes[0].terminated,false);
+  await host.end(sessionId);
+  await client.refresh();
+  assert.equal(processes[0].terminated,true);
+});
+
+test('requester can end an approval after pairing without starting a stream',async t=>{
+  const {host,client,processes,deviceId,sessionId}=await mediaFixture(t);
+  await client.pair(deviceId);
+  processes[0].exit(0);
+  await client.end(sessionId);
+  assert.equal((await host.refresh()).sessions.find(s=>s.id===sessionId)?.status,'ended');
+  await assert.rejects(()=>client.stream(deviceId),/批准/);
+  assert.equal(processes.length,1);
+});
 
 test('failed durable media saves never launch, including a second attempt',async t=>{
   const {client,storage,processes,deviceId}=await mediaFixture(t);
@@ -328,4 +481,47 @@ test('logged-out enrolled devices reject metadata changes without saving but all
       {name:state.config.deviceName,address:state.config.address,network:state.config.network});
     assert.equal(state.config.profile.bitrate,35);
   } finally {await server.close();}
+});
+
+test('only the requester can send a session profile, and Windows launches exactly the confirmed settings',async t=>{
+  const {client,host,storage,deviceId,serverUrl,processes,sessionId}=await mediaFixture(t);
+  const phone=createManagementClient({serverUrl,allowLocalHttp:true,token:storage.value.token!});
+  const defaults=client.snapshot().config.profile;
+  let id=sessionId;
+  for(const [index,profile] of [
+    {app:' Desktop ',resolution:'1280x720',fps:30,bitrate:8,codec:'h264',fullscreen:false},
+    {app:'游戏',resolution:'2560x1440',fps:120,bitrate:45,codec:'hevc',fullscreen:true},
+  ].entries()) {
+    const preset=profile as typeof defaults;
+    const updated=await phone.sendProfile(id,preset);
+    assert.deepEqual(updated.streamProfile,preset);
+    assert.equal((await host.refresh()).sessions.find(s=>s.id===id)?.streamProfile,undefined);
+    assert.deepEqual((await client.refresh()).sessions.find(s=>s.id===id)?.streamProfile,preset);
+    await assert.rejects(client.stream(deviceId,{sessionId:id,profile:defaults}),/重新确认/);
+    await assert.rejects(client.stream(deviceId,{sessionId:'stale',profile:preset}),/重新确认/);
+    assert.equal(processes.length,index);
+    await client.stream(deviceId,{sessionId:id,profile:preset});
+    assert.deepEqual(processes[index].args,['stream',updated.address,preset.app,'--resolution',preset.resolution,'--fps',String(preset.fps),
+      '--bitrate',index?'45000':'8000','--video-codec',index?'HEVC':'H.264','--video-decoder','hardware',
+      '--display-mode',index?'fullscreen':'windowed','--audio-config','stereo']);
+    assert.deepEqual(client.snapshot().config.profile,defaults);
+    await client.stop();
+    await assert.rejects(phone.sendProfile(id,preset),(e:unknown)=>e instanceof ManagementError&&e.status===409);
+    assert.equal((await phone.sessions()).find(s=>s.id===id)?.streamProfile,undefined);
+    if(!index) {
+      id=(await phone.request(deviceId)).id;
+      await assert.rejects(phone.sendProfile(id,preset),(e:unknown)=>e instanceof ManagementError&&e.status===409);
+      await host.refresh(true);await host.decide(id,true);
+    }
+  }
+});
+
+test('an external host address change stops the live player and requires another approval',async t=>{
+  const {client,host,processes,deviceId}=await mediaFixture(t);
+  await client.stream(deviceId);
+  await host.saveConfig({...host.snapshot().config,address:'new.example.test'});
+  assert.equal((await client.refresh()).operation,null);
+  assert.equal(processes[0].terminated,true);
+  await assert.rejects(client.stream(deviceId),/批准/);
+  assert.equal((await client.request(deviceId)).sessions[0].address,'new.example.test');
 });

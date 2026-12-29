@@ -4,11 +4,17 @@ import {spawn} from 'node:child_process';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {SecureStore} from '../../../packages/core/src/secure-store.ts';
-import type {ComponentStatus,LocalConfig} from '@open-remote/core';
+import {matchesEndpoint,type ComponentStatus,type LocalConfig,type LocalState} from '@open-remote/core';
 import {Controller} from './controller.ts';
 import {inspect,execute,checkExecutable} from './components.ts';
 import {FileEngine} from './file-engine.ts';
 import {NetworkEngine,NetworkEngineError,parseNetworkBrokerLocation} from './network-engine.ts';
+import {verifyBundledMoonlight} from './bundled-media.ts';
+import {verifyBundledHost} from './bundled-host.ts';
+import {installBundledHost,installedHostPath,uninstallBundledHost} from './host-engine.ts';
+
+declare const __OPEN_REMOTE_MEDIA_MANIFEST_SHA256__:string;
+declare const __OPEN_REMOTE_HOST_MANIFEST_SHA256__:string;
 
 if(process.env.OPEN_REMOTE_DATA_DIR&&!app.isPackaged)app.setPath('userData',process.env.OPEN_REMOTE_DATA_DIR);
 app.setName('Open Remote');
@@ -26,13 +32,13 @@ let refreshTask:Promise<void>|null=null;
 let busy:Promise<unknown>=Promise.resolve();
 const notified=new Set<string>();
 const devUrl=!app.isPackaged&&process.env.OPEN_REMOTE_DEV_URL==='http://127.0.0.1:5173'?process.env.OPEN_REMOTE_DEV_URL:null;
-const page=join(__dirname,'renderer','index.html');
+const pageUrl=pathToFileURL(join(__dirname,'renderer','index.html')).href;
 
 function show(){window?.show();window?.focus();}
 function trusted(event:IpcMainInvokeEvent) {
   if(!window||event.sender!==window.webContents||event.senderFrame!==window.webContents.mainFrame)throw new Error('IPC source denied');
   const current=new URL(event.senderFrame.url);
-  if(devUrl?current.origin!==devUrl:current.href.split('#')[0]!==pathToFileURL(page).href)throw new Error('IPC origin denied');
+  if(devUrl?current.origin!==devUrl:current.href.split('#')[0]!==pageUrl)throw new Error('IPC origin denied');
 }
 function handle(name:string,operation:(...args:any[])=>unknown) {
   ipcMain.handle(`open-remote:${name}`,(event,...args)=>{
@@ -59,8 +65,44 @@ function id(value:unknown):string {
   if(typeof value!=='string'||!/^[a-zA-Z0-9_-]{1,64}$/.test(value))throw new Error('资源标识无效');
   return value;
 }
+function recipientName(state:LocalState,sessionId:string):string {
+  const session=state.sessions.find(item=>item.id===sessionId&&item.status==='approved');
+  if(!state.connected||!state.user||!session)throw new Error('请先登录并等待会话批准。');
+  const device=state.devices.find(item=>matchesEndpoint(session,item));
+  if(!device)throw new Error('被控设备离线或会话地址已失效。');
+  if(device.id===state.deviceId)return session.requesterName;
+  if(session.requesterId!==state.user.id)throw new Error('仅允许本机会话参与方发送。');
+  return device.name;
+}
 async function start() {
   await app.whenReady();
+  let bundledMoonlightPath:string|undefined,mediaWarning:string|undefined;
+  try {
+    const root=join(app.isPackaged?process.resourcesPath:app.getAppPath(),'engines','media');
+    const trustedDigest=typeof __OPEN_REMOTE_MEDIA_MANIFEST_SHA256__==='string'?__OPEN_REMOTE_MEDIA_MANIFEST_SHA256__:'';
+    bundledMoonlightPath=(await verifyBundledMoonlight(root,trustedDigest)).executablePath;
+  } catch(error) {
+    mediaWarning=`随包 Moonlight 校验失败，已回退到外部组件：${error instanceof Error?error.message:'资源无效'}`;
+  }
+  const programFiles=process.env.ProgramFiles??'C:\\Program Files';
+  const hostRoot=join(app.isPackaged?process.resourcesPath:app.getAppPath(),'engines','host');
+  const hostDigest=typeof __OPEN_REMOTE_HOST_MANIFEST_SHA256__==='string'?__OPEN_REMOTE_HOST_MANIFEST_SHA256__:'';
+  const inspectComponents=async(config:LocalConfig)=>{
+    let installerPath:string|undefined,hostWarning:string|undefined;
+    try {
+      installerPath=(await verifyBundledHost(hostRoot,hostDigest)).installerPath;
+    } catch(error) {
+      hostWarning=`随包 Apollo 主机安装器校验失败：${error instanceof Error?error.message:'资源无效'}`;
+    }
+    let blockedReason:string|undefined;
+    const path=await installedHostPath(programFiles).catch(()=>{
+      blockedReason='无法安全读取内置主机目录，请检查权限或链接路径。';
+    });
+    const result=await inspect(config,{bundledMoonlightPath,bundledMoonlightWarning:mediaWarning,
+      bundledHostPath:path||undefined,bundledHostInstallerPath:installerPath,bundledHostWarning:hostWarning});
+    if(blockedReason&&result.host)result.host.blockedReason=blockedReason;
+    return result;
+  };
   app.on('second-instance',show);
   const store=new SecureStore(join(app.getPath('userData'),'state.bin'),{
     isEncryptionAvailable:()=>safeStorage.isEncryptionAvailable()&&(process.platform!=='linux'||safeStorage.getSelectedStorageBackend()!=='basic_text'),
@@ -72,8 +114,16 @@ async function start() {
     const locator=join(app.isPackaged?process.resourcesPath:app.getAppPath(),'engines','open-remote-network-helper.exe');
     return parseNetworkBrokerLocation(await execute(locator,['locate-v1']));
   });
-  controller=new Controller({store,inspect,execute,files:fileEngine,network:networkEngine,launch:(file,args)=>{
-    const child=spawn(file,args,{shell:false,windowsHide:true,stdio:'ignore'});
+  controller=new Controller({store,userDataRoot:app.getPath('userData'),inspect:inspectComponents,execute,files:fileEngine,network:networkEngine,
+    host:{
+      install:async()=>{
+        const {installerPath}=await verifyBundledHost(hostRoot,hostDigest);
+        await installBundledHost(installerPath,programFiles,execute);
+      },
+      uninstall:()=>uninstallBundledHost(programFiles,execute),
+    },
+    launch:(file,args,options)=>{
+    const child=spawn(file,args,{shell:false,windowsHide:true,stdio:'ignore',...(options?.cwd?{cwd:options.cwd}:{})});
     let exitHandler:((code:number|null,error?:Error)=>void)|null=null;
     child.once('error',error=>exitHandler?.(null,error));
     child.once('exit',code=>exitHandler?.(code));
@@ -85,7 +135,7 @@ async function start() {
     autoHideMenuBar:true,webPreferences:{preload:join(__dirname,'preload.cjs'),nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true}});
   window.webContents.setWindowOpenHandler(()=>({action:'deny'}));
   window.webContents.on('will-navigate',(event,url)=>{
-    if(devUrl?new URL(url).origin!==devUrl:url.split('#')[0]!==pathToFileURL(page).href)event.preventDefault();
+    if(devUrl?new URL(url).origin!==devUrl:url.split('#')[0]!==pageUrl)event.preventDefault();
   });
   window.webContents.on('will-attach-webview',event=>event.preventDefault());
   window.webContents.session.setPermissionRequestHandler((_contents,_permission,callback)=>callback(false));
@@ -115,22 +165,21 @@ async function start() {
   handle('authenticate',(input)=>controller.authenticate(input));
   handle('logout',()=>controller.logout());handle('enroll',()=>controller.enroll());
   handle('joinNetwork',()=>controller.joinNetwork());handle('leaveNetwork',()=>controller.leaveNetwork());
+  handle('installHost',()=>controller.installHost());handle('uninstallHost',()=>controller.uninstallHost());
   handle('share',value=>controller.share(id(value)));handle('claim',code=>controller.claim(code));
   handle('revoke',value=>controller.revoke(id(value)));handle('remove',value=>controller.remove(id(value)));
+  handle('revokeUser',(device,user)=>controller.revokeUser(id(device),id(user)));
   handle('request',value=>controller.request(id(value)));handle('decide',(value,approve)=>controller.decide(id(value),approve));
+  handle('end',value=>controller.end(id(value)));
   handle('pair',value=>controller.pair(id(value)));handle('listApps',value=>controller.listApps(id(value)));
-  handle('stream',value=>controller.stream(id(value)));handle('stop',()=>controller.stop());
+  handle('stream',(value,mobile)=>controller.stream(id(value),mobile));handle('stop',()=>controller.stop());
   handle('sendClipboard',async(value)=>{
     const sessionId=id(value),state=await controller.refresh();
-    const session=state.sessions.find(item=>item.id===sessionId&&item.status==='approved'&&(item.deviceId===state.deviceId||item.requesterId===state.user?.id));
-    if(!state.connected||!state.user||!session)throw new Error('请先登录并等待会话批准。');
-    const target=session.deviceId===state.deviceId?session.requesterName:session.deviceName;
+    const target=recipientName(state,sessionId);
     const result=await duringDialog(()=>dialog.showMessageBox(window!,{type:'question',title:'发送剪贴板文本',message:`将当前剪贴板文本发送给「${target}」？`,
       detail:'确认后读取当前文本，最多 16 KiB，2 分钟内有效。文本经控制服务转发，服务运营者有能力读取内容。',buttons:['取消','发送文本'],defaultId:0,cancelId:0,noLink:true}));
     if(result.response!==1)return controller.snapshot();
-    const text=await clipboard.readText();
-    if(!text||text.includes('\0')||Buffer.byteLength(text,'utf8')>16*1024)throw new Error('剪贴板需为非空文本，不能包含 NUL，且不能超过 16 KiB UTF-8。');
-    return controller.sendClipboard(sessionId,text);
+    return controller.sendClipboard(sessionId,()=>clipboard.readText());
   });
   handle('receiveClipboard',async(value)=>{
     const messageId=id(value),state=await controller.refresh();
@@ -146,10 +195,9 @@ async function start() {
   handle('dismissClipboard',value=>controller.dismissClipboard(id(value)));
   handle('sendFile',async value=>{
     const sessionId=id(value),state=await controller.refresh();
-    const session=state.sessions.find(item=>item.id===sessionId&&item.status==='approved'&&(item.deviceId===state.deviceId||item.requesterId===state.user?.id));
-    if(!state.connected||!state.user||!session||!state.filesAvailable)throw new Error('请先登录、批准会话并启用文件服务。');
+    const target=recipientName(state,sessionId);
+    if(!state.filesAvailable)throw new Error('请先启用文件服务。');
     if(state.fileTask)throw new Error('请先完成或取消当前文件传输。');
-    const target=session.deviceId===state.deviceId?session.requesterName:session.deviceName;
     const result=await duringDialog(()=>dialog.showOpenDialog(window!,{title:`选择发送给「${target}」的文件`,buttonLabel:'发送文件',properties:['openFile']}));
     if(result.canceled)return controller.snapshot();
     if(result.filePaths.length!==1)throw new Error('每次请选择一个普通文件。');
@@ -180,7 +228,7 @@ async function start() {
   });
   handle('openHostSettings',()=>shell.openExternal('https://localhost:47990'));
   handle('openProject',()=>shell.openExternal('https://github.com/Curry1112/open-remote'));
-  if(devUrl)await window.loadURL(devUrl);else await window.loadFile(page);
+  await window.loadURL(devUrl??pageUrl);
   timer=setInterval(()=>{
     if(quitting||refreshTask||(pendingOperations>0&&!modalActive))return;
     const task=(async()=>{

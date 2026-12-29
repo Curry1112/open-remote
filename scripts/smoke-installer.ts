@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import {execFile} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {existsSync} from 'node:fs';
 import {copyFile,mkdtemp,readFile,readdir,stat} from 'node:fs/promises';
 import {isAbsolute,join,resolve} from 'node:path';
 import {promisify} from 'node:util';
 import {_electron as electron} from '@playwright/test';
 import {UUID} from 'builder-util-runtime';
+import {verifyBundledHost} from '../apps/desktop/src/bundled-host.ts';
 import type {StoredState} from '../packages/core/src/secure-store.ts';
 
 if(!(process.platform==='win32'&&process.env.GITHUB_ACTIONS==='true'&&process.env.RUNNER_ENVIRONMENT==='github-hosted'&&process.env.RUNNER_OS==='Windows'))throw new Error('Installer smoke requires a disposable GitHub-hosted Windows runner.');
@@ -73,8 +75,24 @@ async function installedFilesAndRegistration() {
     ['licenses/react.txt','node_modules/react/LICENSE'],['licenses/react-dom.txt','node_modules/react-dom/LICENSE'],['licenses/scheduler.txt','node_modules/scheduler/LICENSE'],
     ['resources/engines/open-remote-transfer.exe','apps/desktop/engines/open-remote-transfer.exe'],
     ['resources/engines/THIRD_PARTY_LICENSES.txt','apps/desktop/engines/THIRD_PARTY_LICENSES.txt'],
+    ['resources/engines/open-remote-network-helper.exe','apps/desktop/engines/open-remote-network-helper.exe'],
+    ['resources/engines/NETWORK_BROKER_LICENSES.txt','apps/desktop/engines/NETWORK_BROKER_LICENSES.txt'],
   ];
   for(const [target,source] of copies)assert.ok((await readFile(join(installDir,target))).equals(await readFile(resolve(source))),`Installed bytes differ from the current build: ${target}`);
+  const hostDigest=createHash('sha256').update(await readFile(resolve('apps/desktop/engines/host/HOST_MANIFEST.json'))).digest('hex');
+  await verifyBundledHost(join(installDir,'resources','engines','host'),hostDigest);
+  const mediaRoot=resolve('apps/desktop/engines/media');
+  const mediaManifestBytes=await readFile(join(mediaRoot,'MEDIA_MANIFEST.json'));
+  const bundledManifest=JSON.parse(mediaManifestBytes.toString('utf8')) as {files?:{path?:string}[]};
+  assert.ok(bundledManifest.files?.some(file=>file.path==='Moonlight.exe'),'Bundled media manifest must name Moonlight.exe');
+  for(const file of ['LICENSE.moonlight.txt','MEDIA_SOURCE.txt'])assert.ok(bundledManifest.files?.some(item=>item.path===file),`Bundled media manifest must name ${file}`);
+  for(const item of bundledManifest.files??[]) {
+    assert.ok(typeof item.path==='string'&&item.path.length>0&&!item.path.includes('\\')&&item.path.split('/').every(part=>part&&part!=='.'&&part!=='..'),`Unsafe bundled media manifest path: ${String(item.path)}`);
+    const source=join(mediaRoot,...item.path.split('/')),target=join(installDir,'resources','engines','media',...item.path.split('/'));
+    assert.ok((await stat(target)).isFile(),`Bundled media file is missing: ${item.path}`);
+    assert.ok((await readFile(target)).equals(await readFile(source)),`Installed bundled media differs from the current build: ${item.path}`);
+  }
+  assert.ok((await readFile(join(installDir,'resources','engines','media','MEDIA_MANIFEST.json'))).equals(mediaManifestBytes),'Installed media manifest differs from the current build.');
   for(const shortcut of shortcuts)assert.ok(existsSync(shortcut),`Installed shortcut missing: ${shortcut}`);
   const targets=await powershell(`$shell=New-Object -ComObject WScript.Shell; @(${shortcuts.map(literal).join(',')} | ForEach-Object {$shell.CreateShortcut($_).TargetPath}) | ConvertTo-Json -Compress`);
   assert.deepEqual(targets.map((target:string)=>target.toLowerCase()),[executable,executable].map(target=>target.toLowerCase()));

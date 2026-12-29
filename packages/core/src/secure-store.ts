@@ -6,6 +6,7 @@ import type {LocalConfig,User} from './types.ts';
 export interface StoredState {
   config: LocalConfig; user: User | null; token: string | null;
   deviceId: string | null; deviceToken: string | null; deviceOwnerId: string | null;
+  ownedDeviceRemoved?: boolean;
   consumedSessions?: {serverUrl: string; userId: string; sessionId: string}[];
 }
 interface Protector {
@@ -30,6 +31,7 @@ export class SecureStore {
       data.config=validateConfig(data.config);
       for (const key of ['token','deviceId','deviceToken','deviceOwnerId']) if (data[key]!==null && typeof data[key]!=='string') throw new Error('Invalid credentials');
       if (data.user!==null && (typeof data.user?.id!=='string'||typeof data.user?.username!=='string')) throw new Error('Invalid user');
+      if (data.ownedDeviceRemoved!==undefined && typeof data.ownedDeviceRemoved!=='boolean') throw new Error('Invalid device removal state');
       if (data.consumedSessions===undefined) data.consumedSessions=[];
       if (!Array.isArray(data.consumedSessions)) throw new Error('Invalid consumed sessions');
       for (const session of data.consumedSessions) {

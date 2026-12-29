@@ -72,9 +72,14 @@ test('stopped-service directory backup restores persistent state without revivin
   const changed = await api('PATCH', `/v1/devices/${host.device.id}`, owner.token,
     { name: 'Changed host', address: 'changed.example.test', network: 'tailscale' });
 
-  const clipboard = await api('POST', `/v1/sessions/${requested.session.id}/clipboard`, guest.token,
+  const [ended] = (await api('GET', '/v1/sessions', guest.token)).sessions;
+  assert.deepEqual(ended, { ...approved.session, status: 'ended', updatedAt: ended.updatedAt });
+  const fresh = await api('POST', '/v1/sessions', guest.token, { deviceId: host.device.id }, 201);
+  const renewed = await api('POST', `/v1/sessions/${fresh.session.id}/decision`, host.deviceToken, { approve: true });
+  assert.equal(renewed.session.address, changed.device.address);
+  const clipboard = await api('POST', `/v1/sessions/${renewed.session.id}/clipboard`, guest.token,
     { text: 'synthetic-backup-clipboard-marker' }, 201);
-  const offered = await api('POST', `/v1/sessions/${requested.session.id}/files`, guest.token,
+  const offered = await api('POST', `/v1/sessions/${renewed.session.id}/files`, guest.token,
     { name: 'backup-offer.bin', size: 7, sha256: 'a'.repeat(64) }, 201);
   const credentials = await api('POST', `/v1/files/${offered.transfer.id}/start`, guest.token);
   assert.match(credentials.secret, /^[a-f0-9]{4}-[a-f0-9]{48}$/);
@@ -88,12 +93,12 @@ test('stopped-service directory backup restores persistent state without revivin
   const users = [owner, guest, nextGuest];
   const before = await Promise.all(users.map(user => snapshot(user.token)));
   assert.deepEqual(before.map(state => state.me), users.map(user => ({ user: user.user })));
-  assert.deepEqual(before[0].devices.devices, [changed.device]);
+  assert.deepEqual(before[0].devices.devices, [{ ...changed.device, sharedWith: [guest.user] }]);
   assert.deepEqual(before[1].devices.devices, [changed.device]);
   assert.equal(changed.device.ownerId, owner.user.id);
   assert.deepEqual(before[2].devices.devices, []);
-  assert.deepEqual(before[0].sessions.sessions, [approved.session]);
-  assert.deepEqual(before[1].sessions.sessions, [approved.session]);
+  assert.deepEqual(before[0].sessions.sessions, [renewed.session, ended]);
+  assert.deepEqual(before[1].sessions.sessions, [renewed.session, ended]);
   assert.deepEqual(before[2].sessions.sessions, []);
   const actions = before[0].audit.events.map((event: { action: string }) => event.action);
   for (const action of ['auth.logged_out', 'device.claimed', 'session.approved', 'clipboard.sent', 'file.offered', 'file.started']) {

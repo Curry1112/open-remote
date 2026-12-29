@@ -1,0 +1,15 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+  <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+  <uses-permission android:name="android.permission.WAKE_LOCK" />
+  <application android:usesCleartextTraffic="true">
+    <!-- Moonlight uses HTTP for the initial serverinfo / pairing exchange. -->
+    <activity android:name="org.openremote.launcher.ConnectActivity" android:exported="false"
+        android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode" />
+    <activity android:name="org.openremote.launcher.StreamActivity" android:exported="false"
+        android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|screenLayout|fontScale|uiMode|orientation|screenSize|smallestScreenSize|layoutDirection"
+        android:noHistory="true" android:resizeableActivity="true" android:preferMinimalPostProcessing="true"
+        android:theme="@style/StreamTheme" android:enableOnBackInvokedCallback="false" />
+    <service android:name="com.limelight.binding.input.driver.UsbDriverService" android:exported="false" />
+  </application>
+</manifest>

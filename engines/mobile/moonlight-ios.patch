@@ -1,0 +1,386 @@
+diff --git a/Limelight/AppDelegate.h b/Limelight/AppDelegate.h
+index 7464687..5c436e1 100644
+--- a/Limelight/AppDelegate.h
++++ b/Limelight/AppDelegate.h
+@@ -26,6 +26,8 @@
+ 
+ @interface SceneDelegate : UIResponder <UIWindowSceneDelegate>
+ 
++@property (nonatomic, copy) NSArray<NSString*>* openRemoteProfile;
++
+ @property (strong, nonatomic) UIWindow *window;
+ 
+ @end
+diff --git a/Limelight/AppDelegate.m b/Limelight/AppDelegate.m
+index a46743f..8836470 100644
+--- a/Limelight/AppDelegate.m
++++ b/Limelight/AppDelegate.m
+@@ -389,6 +389,33 @@ static void liLogMessage(const char* format, ...)
+     // Existing code reaches the window through the app delegate
+     appDelegate.window = self.window;
+     [self.window makeKeyAndVisible];
++    if (connectionOptions.URLContexts.count) {
++        [self scene:scene openURLContexts:connectionOptions.URLContexts];
++    }
++}
++
++- (void)scene:(UIScene *)scene openURLContexts:(NSSet<UIOpenURLContext*>*)contexts {
++    self.openRemoteProfile = nil;
++    NSString* url = contexts.anyObject.URL.absoluteString;
++    NSString* pattern = @"openremote-player://v1/(1280x720|1920x1080|2560x1440|3840x2160)/(30|60|90|120|144)/([1-9][0-9]?|1[0-4][0-9]|150)/(auto|h264|hevc|av1)";
++    if (contexts.count != 1 || url.length > 64 || ![[NSPredicate predicateWithFormat:@"SELF MATCHES %@", pattern] evaluateWithObject:url]) {
++        return;
++    }
++
++    // A public URL can only propose quality. Pairing, host and app selection stay in the player.
++    NSArray<NSString*>* values = [url componentsSeparatedByString:@"/"];
++    dispatch_async(dispatch_get_main_queue(), ^{
++        UIViewController* presenter = self.window.rootViewController;
++        while (presenter.presentedViewController) presenter = presenter.presentedViewController;
++        NSString* message = [NSString stringWithFormat:@"%@ · %@ FPS · %@ Mbps · %@\n屏幕上限 %ld Hz。请手动核对主机和应用。离开播放器后失效。",
++                values[3], values[4], values[5], values[6], (long)self.window.windowScene.screen.maximumFramesPerSecond];
++        UIAlertController* prompt = [UIAlertController alertControllerWithTitle:@"为下次串流应用画质？" message:message preferredStyle:UIAlertControllerStyleAlert];
++        [prompt addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
++        [prompt addAction:[UIAlertAction actionWithTitle:@"应用一次" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action) {
++            self.openRemoteProfile = values;
++        }]];
++        [presenter presentViewController:prompt animated:YES completion:nil];
++    });
+ }
+ 
+ #if !TARGET_OS_TV
+@@ -400,6 +427,7 @@ static void liLogMessage(const char* format, ...)
+ #endif
+ 
+ - (void)sceneDidEnterBackground:(UIScene *)scene {
++    self.openRemoteProfile = nil;
+     // applicationWillTerminate: is not reliably called once the scene has been backgrounded
+     [(AppDelegate*)[UIApplication sharedApplication].delegate saveContext];
+ }
+diff --git a/Limelight/Limelight-Info.plist b/Limelight/Limelight-Info.plist
+index d3b1463..688466e 100644
+--- a/Limelight/Limelight-Info.plist
++++ b/Limelight/Limelight-Info.plist
+@@ -9,7 +9,14 @@
+ 	<key>CFBundleDevelopmentRegion</key>
+ 	<string>en</string>
+ 	<key>CFBundleDisplayName</key>
+-	<string>${PRODUCT_NAME}</string>
++	<string>Open Remote Player</string>
++	<key>CFBundleURLTypes</key>
++	<array>
++		<dict>
++			<key>CFBundleURLSchemes</key>
++			<array><string>openremote-player</string></array>
++		</dict>
++	</array>
+ 	<key>CFBundleExecutable</key>
+ 	<string>${EXECUTABLE_NAME}</string>
+ 	<key>CFBundleIdentifier</key>
+diff --git a/Limelight/Stream/StreamConfiguration.h b/Limelight/Stream/StreamConfiguration.h
+index fd27142..163f8b1 100644
+--- a/Limelight/Stream/StreamConfiguration.h
++++ b/Limelight/Stream/StreamConfiguration.h
+@@ -19,6 +19,7 @@
+ @property int width;
+ @property int height;
+ @property int frameRate;
++@property (nonatomic, copy) NSString* openRemoteRequest;
+ @property int bitRate;
+ @property int riKeyId;
+ @property NSData* riKey;
+diff --git a/Limelight/Stream/StreamManager.m b/Limelight/Stream/StreamManager.m
+index 9c65057..9502fc0 100644
+--- a/Limelight/Stream/StreamManager.m
++++ b/Limelight/Stream/StreamManager.m
+@@ -30,6 +30,7 @@
+     id<ConnectionCallbacks> _callbacks;
+     HttpManager* _httpManager;
+     Connection* _connection;
++    __weak VideoDecoderRenderer* _statsRenderer;
+ }
+ 
+ - (id) initWithConfig:(StreamConfiguration*)config renderView:(UIView*)view connectionCallbacks:(id<ConnectionCallbacks>)callbacks {
+@@ -141,6 +142,8 @@
+             return;
+         }
+         VideoDecoderRenderer* renderer = [[VideoDecoderRenderer alloc] initWithView:self->_renderView callbacks:self useFramePacing:self->_config.useFramePacing];
++        renderer.measurePlayback = self->_config.openRemoteRequest != nil;
++        self->_statsRenderer = renderer;
+         Connection* connection = [[Connection alloc] initWithConfig:self->_config renderer:renderer connectionCallbacks:self];
+         @synchronized (self) {
+             if (self.isCancelled) {
+@@ -358,6 +361,13 @@
+     }
+     
+     float interval = stats.endTime - stats.startTime;
++    if (_config.openRemoteRequest) {
++        float received = stats.receivedFrames / interval;
++        return [NSString stringWithFormat:@"请求 %@\n串流配置 %dx%d @ %d FPS · %@\n收帧 %.1f FPS%@\n%@\n网络延迟 %@",
++                _config.openRemoteRequest, _config.width, _config.height, _config.frameRate,
++                [connection getActiveCodecName], received, received < _config.frameRate * 0.95 ? @" · 低于目标，请检查主机和网络" : @"",
++                [_statsRenderer playbackStats] ?: @"等待画面", latencyString];
++    }
+     return [NSString stringWithFormat:@"Video stream: %dx%d %.2f FPS (Codec: %@)\nFrames dropped by your network connection: %.2f%%\nAverage network latency: %@%@",
+             _config.width,
+             _config.height,
+diff --git a/Limelight/Stream/VideoDecoderRenderer.h b/Limelight/Stream/VideoDecoderRenderer.h
+index 9e4ae2e..17d3e68 100644
+--- a/Limelight/Stream/VideoDecoderRenderer.h
++++ b/Limelight/Stream/VideoDecoderRenderer.h
+@@ -17,6 +17,8 @@
+ - (id)initWithView:(UIView*)view callbacks:(id<ConnectionCallbacks>)callbacks useFramePacing:(BOOL)useFramePacing;
+ 
+ - (void)setupWithVideoFormat:(int)videoFormat width:(int)videoWidth height:(int)videoHeight frameRate:(int)frameRate;
++@property (nonatomic) BOOL measurePlayback;
++- (NSString*)playbackStats;
+ - (void)start;
+ - (void)stop;
+ - (void)setHdrMode:(BOOL)enabled;
+diff --git a/Limelight/Stream/VideoDecoderRenderer.m b/Limelight/Stream/VideoDecoderRenderer.m
+index 5017b61..30b7308 100644
+--- a/Limelight/Stream/VideoDecoderRenderer.m
++++ b/Limelight/Stream/VideoDecoderRenderer.m
+@@ -8,6 +8,7 @@
+ 
+ #import "VideoDecoderRenderer.h"
+ #import "StreamView.h"
++#import <VideoToolbox/VideoToolbox.h>
+ 
+ #if !__has_include(<libavcodec/avcodec.h>)
+ #error "Missing dependencies. Please run 'python3 setup-deps.py' to fetch prebuilt libraries."
+@@ -36,10 +37,30 @@ extern int ff_isom_write_av1c(AVIOContext *pb, const uint8_t *buf, int size,
+     
+     CADisplayLink* _displayLink;
+     BOOL framePacing;
++    VTDecompressionSessionRef decoder;
++    NSUInteger decoderGeneration;
++    BOOL useLayerDecoder;
++    int decoded, ticks;
++    CFTimeInterval lastSample, lastMetrics;
++    NSInteger previousDisplayed;
++    double renderedFps;
++    CMVideoDimensions outputSize;
++}
++
++- (void)resetDecoder {
++    decoderGeneration++;
++    if (decoder) {
++        VTDecompressionSessionInvalidate(decoder);
++        CFRelease(decoder);
++        decoder = NULL;
++    }
+ }
+ 
+ - (void)reinitializeDisplayLayer
+ {
++    [self resetDecoder];
++    lastMetrics = 0;
++    renderedFps = -1;
+     CALayer *oldLayer = displayLayer;
+     
+     displayLayer = [[AVSampleBufferDisplayLayer alloc] init];
+@@ -117,7 +138,10 @@ extern int ff_isom_write_av1c(AVIOContext *pb, const uint8_t *buf, int size,
+     // don't race with stop, which is always called after start.
+     dispatch_async(dispatch_get_main_queue(), ^{
+         self->_displayLink = [self createDisplayLink];
+-        self->_displayLink.preferredFrameRateRange = CAFrameRateRangeMake(self->frameRate, self->frameRate, self->frameRate);
++        NSInteger maximum = self->_view.window.windowScene.screen.maximumFramesPerSecond;
++        float rate = maximum > 0 ? MIN(self->frameRate, maximum) : self->frameRate;
++        self->_displayLink.preferredFrameRateRange = CAFrameRateRangeMake(rate, rate, rate);
++        self->lastSample = CACurrentMediaTime();
+         [self->_displayLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSDefaultRunLoopMode];
+     });
+ }
+@@ -127,6 +151,7 @@ int DrSubmitDecodeUnit(PDECODE_UNIT decodeUnit);
+ 
+ - (void)displayLinkCallback:(CADisplayLink *)sender
+ {
++    ticks++;
+     VIDEO_FRAME_HANDLE handle;
+     PDECODE_UNIT du;
+     
+@@ -159,10 +184,12 @@ int DrSubmitDecodeUnit(PDECODE_UNIT decodeUnit);
+     // always called on a background queue, so the main thread is never waiting on us.
+     if ([NSThread isMainThread]) {
+         [_displayLink invalidate];
++        [self resetDecoder];
+     }
+     else {
+         dispatch_sync(dispatch_get_main_queue(), ^{
+             [self->_displayLink invalidate];
++            [self resetDecoder];
+         });
+     }
+ }
+@@ -439,6 +466,88 @@ int DrSubmitDecodeUnit(PDECODE_UNIT decodeUnit);
+     return formatDesc;
+ }
+ 
++- (NSString*)playbackStats {
++    CFTimeInterval now = CACurrentMediaTime();
++    double elapsed = now - lastSample;
++    if (elapsed <= 0) return @"等待采样";
++    double decodeFps = decoded / elapsed;
++    double cadence = ticks / elapsed;
++    decoded = ticks = 0;
++    lastSample = now;
++
++    // Display-link callbacks are not a count of video frames presented by the layer.
++    if (@available(iOS 17.4, tvOS 17.4, *)) {
++        AVSampleBufferDisplayLayer* layer = displayLayer;
++        [layer.sampleBufferRenderer loadVideoPerformanceMetricsWithCompletionHandler:^(AVVideoPerformanceMetrics* metrics) {
++            dispatch_async(dispatch_get_main_queue(), ^{
++                if (layer != self->displayLayer) return;
++                NSInteger shown = metrics.totalNumberOfFrames - metrics.numberOfDroppedFrames;
++                CFTimeInterval time = CACurrentMediaTime();
++                self->renderedFps = metrics && self->lastMetrics && time > self->lastMetrics && shown >= self->previousDisplayed
++                    ? (shown - self->previousDisplayed) / (time - self->lastMetrics) : -1;
++                self->lastMetrics = metrics ? time : 0;
++                self->previousDisplayed = shown;
++            });
++        }];
++    }
++
++    NSString* decode = useLayerDecoder ? @"未知" : [NSString stringWithFormat:@"%.1f FPS", decodeFps];
++    NSString* render = renderedFps < 0 ? @"未知" : [NSString stringWithFormat:@"%.1f FPS", renderedFps];
++    NSInteger maximum = _view.window.windowScene.screen.maximumFramesPerSecond;
++    NSString* limit = maximum && maximum < frameRate ? @" · 屏幕上限低于目标" :
++        cadence < frameRate * 0.95 ? @" · 显示回调低于目标" : @"";
++    return [NSString stringWithFormat:@"视频 %dx%d · 解码 %@ · 渲染估算 %@\n显示回调 %.1f Hz · 屏幕上限 %ld Hz%@",
++            outputSize.width, outputSize.height, decode, render, cadence, (long)maximum, limit];
++}
++
++- (void)enqueueDecodedImage:(CVImageBufferRef)image time:(CMTime)pts {
++    CMVideoFormatDescriptionRef desc = NULL;
++    CMSampleBufferRef sample = NULL;
++    CMSampleTimingInfo timing = {kCMTimeInvalid, pts, kCMTimeInvalid};
++    if (CMVideoFormatDescriptionCreateForImageBuffer(NULL, image, &desc) == noErr) {
++        if (CMSampleBufferCreateReadyWithImageBuffer(NULL, image, desc, &timing, &sample) == noErr) {
++            decoded++;
++            [displayLayer enqueueSampleBuffer:sample];
++            CFRelease(sample);
++        }
++        CFRelease(desc);
++    }
++    if (!sample) [self fallBackToLayer];
++}
++
++- (void)fallBackToLayer {
++    useLayerDecoder = YES;
++    [self reinitializeDisplayLayer];
++    LiRequestIdrFrame();
++}
++
++// Count actual decoder output for an imported profile. The stock path keeps layer decoding.
++- (void)decodeSample:(CMSampleBufferRef)sample {
++    if (decoder && !VTDecompressionSessionCanAcceptFormatDescription(decoder, formatDesc)) {
++        [self resetDecoder];
++    }
++    if (!decoder) {
++        if (VTDecompressionSessionCreate(NULL, formatDesc, NULL, NULL, NULL, &decoder) != noErr) {
++            [self fallBackToLayer];
++            return;
++        }
++        VTSessionSetProperty(decoder, kVTDecompressionPropertyKey_RealTime, kCFBooleanTrue);
++    }
++    NSUInteger generation = decoderGeneration;
++    OSStatus result = VTDecompressionSessionDecodeFrameWithOutputHandler(decoder, sample, kVTDecodeFrame_EnableAsynchronousDecompression, NULL,
++        ^(OSStatus status, VTDecodeInfoFlags flags, CVImageBufferRef image, CMTime pts, CMTime duration) {
++            if (image) CVBufferRetain(image);
++            dispatch_async(dispatch_get_main_queue(), ^{
++                if (generation == self->decoderGeneration) {
++                    if (status != noErr) [self fallBackToLayer];
++                    else if (image) [self enqueueDecodedImage:image time:pts];
++                }
++                if (image) CVBufferRelease(image);
++            });
++        });
++    if (result != noErr) [self fallBackToLayer];
++}
++
+ - (int)submitDecodeUnit:(PDECODE_UNIT)du
+ {
+     OSStatus status;
+@@ -657,7 +766,12 @@ int DrSubmitDecodeUnit(PDECODE_UNIT decodeUnit);
+     }
+ 
+     // Enqueue the next frame
+-    [self->displayLayer enqueueSampleBuffer:sampleBuffer];
++    outputSize = CMVideoFormatDescriptionGetDimensions(formatDesc);
++    if (self.measurePlayback && !useLayerDecoder) {
++        [self decodeSample:sampleBuffer];
++    } else {
++        [displayLayer enqueueSampleBuffer:sampleBuffer];
++    }
+     
+     if (du->frameType == FRAME_TYPE_IDR) {
+         // Ensure the layer is visible now
+diff --git a/Limelight/ViewControllers/MainFrameViewController.m b/Limelight/ViewControllers/MainFrameViewController.m
+index 633af00..87cc1c6 100644
+--- a/Limelight/ViewControllers/MainFrameViewController.m
++++ b/Limelight/ViewControllers/MainFrameViewController.m
+@@ -710,11 +710,27 @@ static NSMutableSet* hostList;
+     DataManager* dataMan = [[DataManager alloc] init];
+     TemporarySettings* streamSettings = [dataMan getSettings];
+     
++    SceneDelegate* scene = (SceneDelegate*)self.view.window.windowScene.delegate;
++    NSArray<NSString*>* values = scene.openRemoteProfile;
++    if (values) {
++        scene.openRemoteProfile = nil;
++        NSArray<NSString*>* size = [values[3] componentsSeparatedByString:@"x"];
++        streamSettings.resolutionMode = RESOLUTION_MODE_FIXED;
++        streamSettings.width = @(size[0].intValue);
++        streamSettings.height = @(size[1].intValue);
++        streamSettings.framerate = @(values[4].intValue);
++        streamSettings.bitrate = @(values[5].intValue * 1000);
++        if ([values[6] isEqualToString:@"h264"]) streamSettings.preferredCodec = CODEC_PREF_H264;
++        else if ([values[6] isEqualToString:@"hevc"]) streamSettings.preferredCodec = CODEC_PREF_HEVC;
++        else if ([values[6] isEqualToString:@"av1"]) streamSettings.preferredCodec = CODEC_PREF_AV1;
++        else streamSettings.preferredCodec = CODEC_PREF_AUTO;
++        _streamConfig.openRemoteRequest = [NSString stringWithFormat:@"%@ @ %@ FPS · %@ Mbps · %@", values[3], values[4], values[5], values[6]];
++    }
+     _streamConfig.frameRate = [streamSettings.framerate intValue];
+     // Don't stream more FPS than the display can show. The main screen isn't
+     // necessarily the one we're on (like with the inner display of iPhone Duo).
+     UIScreen* screen = self.view.window.windowScene.screen ?: [UIScreen mainScreen];
+-    if (_streamConfig.frameRate > screen.maximumFramesPerSecond) {
++    if (!values && _streamConfig.frameRate > screen.maximumFramesPerSecond) {
+         _streamConfig.frameRate = (int)screen.maximumFramesPerSecond;
+         Log(LOG_W, @"Clamping FPS to maximum refresh rate: %d", _streamConfig.frameRate);
+     }
+diff --git a/Limelight/ViewControllers/StreamFrameViewController.m b/Limelight/ViewControllers/StreamFrameViewController.m
+index ecde78e..45e8cdf 100644
+--- a/Limelight/ViewControllers/StreamFrameViewController.m
++++ b/Limelight/ViewControllers/StreamFrameViewController.m
+@@ -425,7 +425,7 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
+     
+     [_controllerSupport connectionEstablished];
+     
+-    if (_settings.statsOverlay) {
++    if (_settings.statsOverlay || self.streamConfig.openRemoteRequest) {
+         [_statsUpdateTimer invalidate];
+         __weak typeof(self) weakSelf = self;
+         _statsUpdateTimer = [NSTimer scheduledTimerWithTimeInterval:1.0f
+diff --git a/Moonlight.xcodeproj/project.pbxproj b/Moonlight.xcodeproj/project.pbxproj
+index 170a785..5d0a9d1 100644
+--- a/Moonlight.xcodeproj/project.pbxproj
++++ b/Moonlight.xcodeproj/project.pbxproj
+@@ -1317,7 +1317,7 @@
+ 					"$(PROJECT_DIR)/libs/openssl/lib/iOS-Sim",
+ 				);
+ 				MARKETING_VERSION = 9.0.2;
+-				PRODUCT_BUNDLE_IDENTIFIER = "com.moonlight-stream.Moonlight";
++				PRODUCT_BUNDLE_IDENTIFIER = "org.openremote.player";
+ 				PRODUCT_NAME = "$(TARGET_NAME)";
+ 				PROVISIONING_PROFILE = "";
+ 				SKIP_INSTALL = NO;
+@@ -1373,7 +1373,7 @@
+ 					"$(PROJECT_DIR)/libs/openssl/lib/iOS-Sim",
+ 				);
+ 				MARKETING_VERSION = 9.0.2;
+-				PRODUCT_BUNDLE_IDENTIFIER = "com.moonlight-stream.Moonlight";
++				PRODUCT_BUNDLE_IDENTIFIER = "org.openremote.player";
+ 				PRODUCT_NAME = "$(TARGET_NAME)";
+ 				PROVISIONING_PROFILE = "";
+ 				SKIP_INSTALL = NO;

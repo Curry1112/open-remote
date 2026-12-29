@@ -19,7 +19,13 @@
   "scripts": {
     "dev": "npm run dev --workspace @open-remote/desktop",
     "server": "npm run dev --workspace @open-remote/server",
-    "test": "tsx --test packages/core/test/*.test.ts apps/server/test/*.test.ts apps/desktop/test/*.test.ts",
+    "mobile": "npm run start --workspace @open-remote/mobile",
+    "typecheck:mobile": "npm run typecheck --workspace @open-remote/mobile",
+    "export:mobile": "npm run export --workspace @open-remote/mobile",
+    "run:mobile:android": "npm run android --workspace @open-remote/mobile",
+    "run:mobile:ios": "npm run ios --workspace @open-remote/mobile",
+    "test:mobile": "npm run test --workspace @open-remote/mobile",
+    "test": "node --test scripts/test-media-build.mjs scripts/test-media-source.mjs scripts/test-network-artifact.mjs && tsx --test packages/core/test/*.test.ts apps/server/test/*.test.ts apps/desktop/test/*.test.ts && npm run test:mobile",
     "test:engine": "go -C engines/transfer test -tags croc_no_tailcat ./...",
     "typecheck": "tsc --noEmit",
     "build": "node scripts/build.mjs",
@@ -39,6 +45,7 @@
     "esbuild": "0.28.2",
     "tsx": "4.23.15",
     "typescript": "7.0.2",
-    "vite": "8.4.1"
+    "vite": "8.4.1",
+    "yauzl": "3.2.0"
   }
 }

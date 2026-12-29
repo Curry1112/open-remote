@@ -125,7 +125,8 @@ test('concurrent opener accepts a database migrated while waiting for its write 
   const f = await fixture(t);
   f.seed(`${legacySchema} PRAGMA user_version = 1;`);
   const first = new DatabaseSync(f.databasePath);
-  first.exec('BEGIN IMMEDIATE');
+  // Match openDatabase so COMMIT can wait for the second opener's transient read lock.
+  first.exec('PRAGMA busy_timeout = 5000; BEGIN IMMEDIATE');
   const second = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', `
     import { DatabaseSync } from 'node:sqlite';
     const { openDatabase } = await import(process.argv[2]);

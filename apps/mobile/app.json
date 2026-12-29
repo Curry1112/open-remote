@@ -1,0 +1,24 @@
+{
+  "expo": {
+    "name": "Open Remote",
+    "slug": "open-remote-mobile",
+    "version": "0.1.0",
+    "scheme": "openremote",
+    "orientation": "default",
+    "platforms": ["android", "ios"],
+    "ios": {
+      "bundleIdentifier": "org.openremote.mobile",
+      "supportsTablet": true,
+      "infoPlist": {
+        "UIRequiresFullScreen": false,
+        "UISupportedInterfaceOrientations~ipad": ["UIInterfaceOrientationPortrait", "UIInterfaceOrientationPortraitUpsideDown", "UIInterfaceOrientationLandscapeLeft", "UIInterfaceOrientationLandscapeRight"]
+      }
+    },
+    "android": {
+      "package": "org.openremote.mobile",
+      "permissions": [],
+      "resizeableActivity": true
+    },
+    "plugins": ["expo-secure-store"]
+  }
+}

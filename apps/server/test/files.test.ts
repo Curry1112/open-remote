@@ -223,14 +223,14 @@ test('file sessions must be approved and online and offline cancellation cannot 
 });
 
 test('ending, revoking access and deleting the target cancel both file directions and clear credentials', async t => {
-  for (const action of ['end', 'revoke', 'delete']) {
+  for (const action of ['end', 'revoke', 'revoke-user', 'delete']) {
     const f = await fixture(t); const { owner, guest, host, session } = await f.flow();
     const outgoing = await f.offer(guest.token, session.id); const incoming = await f.offer(host.deviceToken, session.id);
     assert.equal(outgoing.statusCode, 201); assert.equal(incoming.statusCode, 201);
     const id = outgoing.json().transfer.id;
     const result = action === 'end'
       ? await f.app.inject({ method: 'POST', url: `/v1/sessions/${session.id}/end`, headers: headers(guest.token) })
-      : await f.app.inject({ method: 'DELETE', url: `/v1/devices/${host.device.id}${action === 'revoke' ? '/access' : ''}`, headers: headers(owner.token) });
+      : await f.app.inject({ method: 'DELETE', url: `/v1/devices/${host.device.id}${action === 'revoke-user' ? '/access/' + guest.user.id : action === 'revoke' ? '/access' : ''}`, headers: headers(owner.token) });
     assert.equal(result.statusCode, 200, result.body);
     const listed = await f.list(guest.token); assert.equal(listed.transfers.length, 2); assert.ok(listed.transfers.every(item => item.status === 'cancelled'));
     assert.equal((await f.action(guest.token, id, 'start')).statusCode, 409);

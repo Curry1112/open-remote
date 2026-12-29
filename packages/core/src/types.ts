@@ -4,10 +4,11 @@ export interface Device {
   id: string; name: string; platform: string; address: string; network: Network;
   ownerId: string; online: boolean; lastSeen: string | null; createdAt: string;
   networkGeneration: number | null; networkSequence: number;
+  sharedWith?: User[];
 }
 export interface Session {
   id: string; deviceId: string; deviceName: string; address: string; network: Network;
-  requesterId: string; requesterName: string;
+  requesterId: string; requesterName: string; streamProfile?: StreamProfile;
   status: 'pending' | 'approved' | 'rejected' | 'ended';
   createdAt: string; updatedAt: string;
 }
@@ -25,13 +26,19 @@ export interface LocalConfig {
 export interface ComponentStatus {
   id: 'moonlight' | 'sunshine' | 'easytier' | 'tailscale';
   name: string; installed: boolean; path: string; running?: boolean;
+  source?: 'bundled' | 'external';
+}
+export interface HostStatus {
+  installed: boolean; path: string; installerPath: string; source: 'bundled'; running?: boolean;
+  service?: 'running' | 'stopped' | 'missing' | 'conflict' | 'unknown';
+  blockedReason?: string;
 }
 export interface Peer {
   name: string; address: string; path: 'direct' | 'relay' | 'unknown';
   latencyMs: number | null; lossPercent: number | null; online: boolean;
 }
 export interface Diagnostics {
-  components: ComponentStatus[]; peers: Peer[]; warnings: string[];
+  components: ComponentStatus[]; peers: Peer[]; warnings: string[]; host?: HostStatus;
 }
 export interface ClipboardMessage {
   id: string; sessionId: string; from: 'host' | 'requester'; senderName: string;
@@ -70,15 +77,19 @@ export interface DesktopApi {
   enroll(): Promise<LocalState>;
   joinNetwork(): Promise<LocalState>;
   leaveNetwork(): Promise<LocalState>;
+  installHost(): Promise<LocalState>;
+  uninstallHost(): Promise<LocalState>;
   share(deviceId: string): Promise<{code: string; expiresAt: string}>;
   claim(code: string): Promise<LocalState>;
   revoke(deviceId: string): Promise<LocalState>;
+  revokeUser(deviceId: string, userId: string): Promise<LocalState>;
   remove(deviceId: string): Promise<LocalState>;
   request(deviceId: string): Promise<LocalState>;
   decide(sessionId: string, approve: boolean): Promise<LocalState>;
+  end(sessionId: string): Promise<LocalState>;
   pair(deviceId: string): Promise<LocalState>;
   listApps(deviceId: string): Promise<string[]>;
-  stream(deviceId: string): Promise<LocalState>;
+  stream(deviceId: string, mobile?: { sessionId: string; profile: StreamProfile }): Promise<LocalState>;
   stop(): Promise<LocalState>;
   sendClipboard(sessionId: string): Promise<LocalState>;
   receiveClipboard(messageId: string): Promise<LocalState>;

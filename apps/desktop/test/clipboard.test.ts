@@ -51,8 +51,8 @@ test('real controllers exchange once-only text and merge user/device inboxes wit
     const hostToClient=await f.connect(host,client);
     const hostText='host clipboard: 仅取出一次';
     const requesterText='requester clipboard: 不进入状态';
-    await host.controller.sendClipboard(clientToHost,hostText);
-    await host.controller.sendClipboard(hostToClient,requesterText);
+    await host.controller.sendClipboard(clientToHost,async()=>hostText);
+    await host.controller.sendClipboard(hostToClient,async()=>requesterText);
     const state=await client.controller.refresh(true);
     assert.equal(state.clipboard.length,2);
     assert.deepEqual(state.clipboard.map(message=>message.from).sort(),['host','requester']);
@@ -70,10 +70,10 @@ test('real controllers exchange once-only text and merge user/device inboxes wit
     await client.controller.dismissClipboard(fromRequester.id);
     assert.deepEqual(client.controller.snapshot().clipboard,[]);
 
-    await client.controller.sendClipboard(clientToHost,requesterText);
+    await client.controller.sendClipboard(clientToHost,async()=>requesterText);
     const hostInbox=(await host.controller.refresh(true)).clipboard;
     assert.equal(await host.controller.takeClipboard(hostInbox[0].id),requesterText);
-    await host.controller.sendClipboard(clientToHost,hostText);
+    await host.controller.sendClipboard(clientToHost,async()=>hostText);
     const userInbox=(await client.controller.refresh()).clipboard;
     await client.controller.dismissClipboard(userInbox[0].id);
     assert.deepEqual(client.controller.snapshot().clipboard,[]);
@@ -86,23 +86,27 @@ test('real controllers exchange once-only text and merge user/device inboxes wit
   } finally {await f.close();}
 });
 
-test('controllers reject pending/revoked sessions and an owner sending from another machine',async()=>{
+test('controllers reject pending, wrong-machine and revoked sessions before reading the clipboard',async()=>{
   const f=await fixture();
   try {
     const {host,client}=f;
     const sessionId=await f.connect(client,host,false);
-    await assert.rejects(()=>client.controller.sendClipboard(sessionId,'pending'),/批准/);
-    await assert.rejects(()=>host.controller.sendClipboard(sessionId,'pending'),/批准/);
+    const forbiddenRead=async()=>assert.fail('unexpected clipboard read');
+    await assert.rejects(()=>client.controller.sendClipboard(sessionId,forbiddenRead),/批准/);
+    await assert.rejects(()=>host.controller.sendClipboard(sessionId,forbiddenRead),/批准/);
     await host.controller.decide(sessionId,true);
     const otherMachine=await f.make('clipboard-host','login');
-    await assert.rejects(()=>otherMachine.controller.sendClipboard(sessionId,'not the physical host'),/本机|参与/);
-    await client.controller.sendClipboard(sessionId,'approved text');
+    await assert.rejects(()=>otherMachine.controller.sendClipboard(sessionId,forbiddenRead),/本机|参与/);
+    for(const text of ['','a\0b','文'.repeat(5462)]) {
+      await assert.rejects(()=>client.controller.sendClipboard(sessionId,async()=>text),/16 KiB/);
+    }
+    await client.controller.sendClipboard(sessionId,async()=>'approved text');
     assert.deepEqual((await otherMachine.controller.refresh()).clipboard,[],'Owner account must not receive the host device inbox');
     const message=(await host.controller.refresh(true)).clipboard[0];
     await host.controller.revoke(host.controller.snapshot().deviceId!);
     assert.deepEqual(host.controller.snapshot().clipboard,[]);
     await assert.rejects(()=>host.controller.takeClipboard(message.id),/收件箱/);
-    await assert.rejects(()=>client.controller.sendClipboard(sessionId,'revoked'),/批准/);
+    await assert.rejects(()=>client.controller.sendClipboard(sessionId,forbiddenRead),/批准/);
   } finally {await f.close();}
 });
 
@@ -111,11 +115,11 @@ test('host logout clears clipboard and retains heartbeats without reading either
   try {
     const {host,client}=f;
     const sessionId=await f.connect(client,host);
-    await client.controller.sendClipboard(sessionId,'text while host signed in');
+    await client.controller.sendClipboard(sessionId,async()=>'text while host signed in');
     const message=(await host.controller.refresh(true)).clipboard[0];
     await host.controller.logout();
     assert.deepEqual(host.controller.snapshot().clipboard,[]);
-    await client.controller.sendClipboard(sessionId,'text while host signed out');
+    await client.controller.sendClipboard(sessionId,async()=>'text while host signed out');
     const start=f.requests.length;
     const state=await host.controller.refresh(true);
     assert.equal(state.user,null);
@@ -124,7 +128,7 @@ test('host logout clears clipboard and retains heartbeats without reading either
     assert.equal(signedOutRequests.some(request=>request.method==='POST'&&request.url.endsWith('/heartbeat')&&request.role==='device'),true);
     assert.equal(signedOutRequests.some(request=>request.url==='/v1/clipboard'),false);
     await assert.rejects(()=>host.controller.takeClipboard(message.id),/收件箱|登录/);
-    await assert.rejects(()=>host.controller.sendClipboard(sessionId,'signed out'),/登录|批准/);
+    await assert.rejects(()=>host.controller.sendClipboard(sessionId,async()=>assert.fail('unexpected clipboard read')),/登录|批准/);
     await host.controller.authenticate({mode:'login',username:'clipboard-host',password});
     assert.equal(host.controller.snapshot().clipboard.length,1);
   } finally {await f.close();}
@@ -134,7 +138,7 @@ test('a real service connection failure clears local clipboard metadata',async()
   const f=await fixture();
   try {
     const sessionId=await f.connect(f.client,f.host);
-    await f.client.controller.sendClipboard(sessionId,'text before disconnect');
+    await f.client.controller.sendClipboard(sessionId,async()=>'text before disconnect');
     const message=(await f.host.controller.refresh(true)).clipboard[0];
     await f.close();
     const state=await f.host.controller.refresh();

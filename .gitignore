@@ -23,3 +23,10 @@ coverage/
 *.db-wal
 playwright-report/
 test-results/
+apps/mobile/.expo/
+apps/mobile/android/
+apps/mobile/ios/
+apps/mobile/*.xcarchive
+apps/mobile/*.ipa
+apps/mobile/*.apk
+apps/mobile/*.aab

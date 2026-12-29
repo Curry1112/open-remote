@@ -1,0 +1,2 @@
+-keep class com.limelight.nvstream.jni.** { *; }
+-keep class com.limelight.binding.input.evdev.** { *; }
